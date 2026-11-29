@@ -50,6 +50,14 @@ parentheses:
 - **Python MLX vs upstream:** Python MLX is 2.4–4.7× faster than NVIDIA's PyTorch model on the
   same GPU.
 
+> [!NOTE]
+> **Python implementation: mlx is pinned to 0.32.4.** mlx 0.32.5 regresses on Apple silicon —
+> about 1 µs of extra eval overhead per dispatched op on both the compiled and eager paths
+> ([ml-explore/mlx#5021](https://github.com/ml-explore/mlx/issues/5021)), ~7% slower generations
+> at batch 1 — and its new `macosx_27_0` wheel is slower still. The lockfile and all Python
+> numbers here use 0.32.4; if you install the Python port outside uv, pin `mlx==0.32.4`
+> `mlx-metal==0.32.4`. The Rust implementation does not use MLX and is unaffected.
+
 [All numbers, the setup and INT8/FP16](docs/user_guide.md#5-benchmarks) are in the user guide.
 
 ## Use the model directly
