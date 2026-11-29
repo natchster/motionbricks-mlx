@@ -6,7 +6,9 @@ readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [
-    "mlx>=0.29",
+    # 0.32.5 regresses ~1 µs/op of eval overhead and ships a slower macosx_27_0 wheel
+    # (ml-explore/mlx#5021); revisit the upper bound once fixed upstream.
+    "mlx>=0.29,<0.32.5",
     "numpy>=1.26",
 ]
 
