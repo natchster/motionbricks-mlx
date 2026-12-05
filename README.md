@@ -52,11 +52,22 @@ parentheses:
 
 > [!NOTE]
 > **Python implementation: mlx is pinned to 0.32.4.** mlx 0.32.5 regresses on Apple silicon —
-> about 1 µs of extra eval overhead per dispatched op on both the compiled and eager paths
-> ([ml-explore/mlx#5021](https://github.com/ml-explore/mlx/issues/5021)), ~7% slower generations
-> at batch 1 — and its new `macosx_27_0` wheel is slower still. The package declares
-> `mlx>=0.29,<0.32.5`, so every install path (uv, pip) resolves 0.32.4; all Python numbers here
-> are measured on it. The Rust implementation does not use MLX and is unaffected.
+> about 1 µs of extra eval overhead per dispatched op on both the compiled and eager paths, plus
+> a conv1d kernel slowdown in the new STEEL conv loaders
+> ([ml-explore/mlx#5021](https://github.com/ml-explore/mlx/issues/5021)). Measured with this
+> repo's bench on an M4 Pro (compiled path, core time per generation, median of clean runs):
+>
+> | Python MLX build | SOMA BF16 N=1 | SOMA BF16 N=32 | G1 BF16 N=1 | G1 BF16 N=32 |
+> |---|---|---|---|---|
+> | **0.32.4 (pinned)** | **8.14 ms** | 38.2 ms | **8.17 ms** | 37.6 ms |
+> | 0.32.5 | 8.68 ms (+6.6%) | 38.0 ms | 8.60 ms (+5.3%) | 37.8 ms |
+> | 0.32.5 + conv fix from #5021 | 8.21 ms | 37.8 ms | 8.23 ms | 37.6 ms |
+>
+> FP32 is the same shape (N=1: 10.4 → 11.0–11.2 → 10.4–10.6 ms). At batch 32 all builds are
+> GPU-throughput-bound and equal within noise. The conv fix from the issue thread restores
+> 0.32.4-level latency at batch 1. The package declares `mlx>=0.29,<0.32.5`, so every install
+> path (uv, pip) resolves 0.32.4; all Python numbers here are measured on it. The Rust
+> implementation does not use MLX and is unaffected.
 
 [All numbers, the setup and INT8/FP16](docs/user_guide.md#5-benchmarks) are in the user guide.
 
