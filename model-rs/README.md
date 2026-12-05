@@ -6,7 +6,7 @@ golden parity tests against NVIDIA's PyTorch model as the Python port.
 
 | Runtime | What it is | Speed vs the Python MLX port at the same precision (Mac mini M4 Pro) |
 |---|---|---|
-| `motionbricks_rs::MotionBricks` | an op-for-op port on [mlx-rs](https://github.com/oxiglade/mlx-rs) 0.34 (MLX 0.32.2): the same graph, the same kernels, and the shared rig kernels (`../model/motionbricks_mlx/assets/rig_kernels.metal`); FP32, FP16, BF16 | the same (0.99–1.01× the time, compiled) |
+| `motionbricks_rs::MotionBricks` | an op-for-op port on [mlx-rs](https://github.com/oxiglade/mlx-rs) 0.34 at `952b984` (mlx-sys 0.8, MLX 0.32.4): the same graph, the same kernels, and the shared rig kernels (`../model/motionbricks_mlx/assets/rig_kernels.metal`); FP32, FP16, BF16 | the same (0.99–1.01× the time, compiled) |
 | **`motionbricks_rs::metal::model::MetalModel`** | **a model-specific Metal runtime** built from what MLX does generically: a static dispatch plan, its own fused kernels (GEMM + residual + LayerNorm in one reduce), and GEMM plans tuned per launch; FP32, FP16, BF16, INT8 | **2.12–2.31× at N=1**, 1.70–2.05× at N=2, 1.38–1.49× at N=4, 1.20–1.28× at N=8, 1.09–1.18× at N=16, 1.02–1.08× at N=32 |
 
 The [user guide](../docs/user_guide.md#3-the-rust-implementations-model-rs) explains when to use which. The Metal runtime is tied to this model
@@ -265,12 +265,12 @@ are missing print `SKIPPED` on stderr and pass, because Rust's harness has no sk
 `MOTIONBRICKS_REQUIRE_FIXTURES=1` turns every skip into a failure.
 
 Porting `test_compiled_equals_eager` exposed a real difference: in the mlx-rs port (and only
-there), compiled runs differed from eager ones and could flip G1 pose tokens. MLX 0.32.2, which
-mlx-rs 0.34 links, writes scalar constants into compiled kernels with too few digits. Its
-composite attention fallback, used for head dims the fused kernels lack (the root networks' 32),
-multiplies by such a scalar. `layers.rs` now runs that fallback itself, op for op, with the scale
-stored as a `(head_dim,)` array. Eager results are bitwise unchanged, and compiled = eager holds
-bitwise, as in Python (`tests/model.rs` checks it bit for bit).
+there), compiled runs differed from eager ones and could flip G1 pose tokens. MLX 0.32.2 wrote
+scalar constants into compiled kernels with too few digits. Its composite attention fallback,
+used for head dims the fused kernels lack (the root networks' 32), multiplies by such a scalar.
+`layers.rs` runs that fallback itself, op for op, with the scale stored as a `(head_dim,)` array.
+MLX 0.32.3 fixed the upstream bug; the array is retained to keep this backend's graph stable.
+Compiled = eager holds bitwise, as in Python (`tests/model.rs` checks it bit for bit).
 
 Golden-fixture parity of the Metal runtime:
 
@@ -378,7 +378,7 @@ and the paired speedup. Per-round ranges, GPU times and the mlx-rs port are in
 
 ## Sources
 
-- [MLX](https://github.com/ml-explore/mlx) source (v0.32.2, read from the mlx-sys build):
+- [MLX](https://github.com/ml-explore/mlx) source (v0.32.4, read from the mlx-sys build):
   `backend/metal/{eval,device,matmul}.cpp`, `kernels/steel/gemm/*`
 - [mlx-rs](https://github.com/oxiglade/mlx-rs) ([docs.rs](https://docs.rs/mlx-rs)), [objc2-metal](https://docs.rs/objc2-metal)
 - [Apple: indirect command encoding](https://developer.apple.com/documentation/metal/indirect-command-encoding.md),

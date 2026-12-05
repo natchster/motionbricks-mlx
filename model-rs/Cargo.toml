@@ -2,15 +2,16 @@
 name = "motionbricks-rs"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 license = "Apache-2.0"
 description = "NVIDIA MotionBricks in Rust: an op-for-op mlx-rs port of motionbricks_mlx, a model-specific Metal runtime, and the Runtime API"
 publish = false
 
 [dependencies]
-mlx-rs = "0.34"
-# Same pinned version mlx-rs uses, so Cargo links one MLX build. Needed for the raw slice op.
-mlx-sys = { version = "=0.7.0", default-features = false }
+# Post-0.34 mlx-rs revision with mlx-sys 0.8 / MLX 0.32.4. Pin both crates to one revision.
+mlx-rs = { git = "https://github.com/oxiglade/mlx-rs", rev = "952b98460869a161de7b7b59de0d87269c8d8c1c" }
+# Same native tuple as mlx-rs, so Cargo links one MLX build. Needed for the raw slice op.
+mlx-sys = { git = "https://github.com/oxiglade/mlx-rs", rev = "952b98460869a161de7b7b59de0d87269c8d8c1c", default-features = false }
 half = "2"
 anyhow = "1"
 libc = "0.2"

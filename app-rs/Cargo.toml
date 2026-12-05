@@ -2,7 +2,7 @@
 name = "motionbricks-app"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 license = "Apache-2.0"
 description = "Rust ports of NVIDIA's MotionBricks applications (Inbetweener, Scene Preview, Smart Primitive Editor, Scene Editor) on a wgpu viewer, calling the Rust model and Runtime API (model-rs)"
 publish = false

@@ -66,8 +66,9 @@ parentheses:
 > FP32 is the same shape (N=1: 10.4 → 11.0–11.2 → 10.4–10.6 ms). At batch 32 all builds are
 > GPU-throughput-bound and equal within noise. The conv fix from the issue thread restores
 > 0.32.4-level latency at batch 1. The package declares `mlx>=0.29,<0.32.5`, so every install
-> path (uv, pip) resolves 0.32.4; all Python numbers here are measured on it. The Rust
-> implementation does not use MLX and is unaffected.
+> path (uv, pip) resolves 0.32.4; all Python numbers here are measured on it. The custom Metal
+> runtime does not use MLX during generation and is unaffected; the generic Rust backend uses
+> mlx-rs's native MLX version.
 
 [All numbers, the setup and INT8/FP16](docs/user_guide.md#5-benchmarks) are in the user guide.
 

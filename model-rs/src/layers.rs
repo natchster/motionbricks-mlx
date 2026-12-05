@@ -173,10 +173,8 @@ fn finfo_min(dtype: Dtype) -> Array {
 ///
 /// For head dims MLX's fused kernels don't cover (the root networks' 32), the composite
 /// fallback MLX would run is written out here, op for op, with one difference: the softmax
-/// scale is a `(head_dim,)` array made at load time instead of a scalar. MLX 0.32.2 (mlx-sys
-/// 0.7) prints scalar constants into compiled kernels with too few digits, so the fallback's
-/// `q * scale` came out one ulp off under `mx.compile` and compiled runs drifted from eager
-/// ones. Eager results are bitwise unchanged.
+/// scale is a `(head_dim,)` array made at load time instead of a scalar. This avoids the scalar
+/// precision bug in MLX 0.32.2 (fixed in 0.32.3) without changing the fallback's eager results.
 pub struct MultiheadAttention {
     in_proj: Linear,
     out_proj: Linear,

@@ -269,11 +269,11 @@ runtimes, with the same requests, checks and tolerances:
 That gives 128 Rust tests, including 15 unit tests inside the crate (NPY parsing, the model
 contract, ops, bench statistics), plus one ignored CPU benchmark of the runtime.
 
-Porting `compiled = eager` found a real bug: compiled mlx-rs runs could flip pose tokens. MLX 0.32.2
-(the version mlx-rs links) writes scalar constants into compiled kernels with too few digits, which
-broke the fallback attention MLX uses for the root networks' head dim 32. The port now runs that
-fallback itself with the scale stored as an array. Compiled and eager are bitwise identical again,
-as in Python.
+Porting `compiled = eager` found a real bug: with MLX 0.32.2, compiled mlx-rs runs could flip pose
+tokens because scalar constants in compiled kernels lost precision. That broke the fallback
+attention MLX uses for the root networks' head dim 32. The port runs that fallback itself with the
+scale stored as an array. MLX 0.32.3 fixed the upstream bug; the array keeps the Rust graph stable.
+Compiled and eager are bitwise identical, as in Python.
 
 Results:
 - **Metal runtime, FP32:** every sub-network stays within ≤ 1.2e-5 relative, and durations and pose
@@ -419,8 +419,8 @@ Not ported: upstream's viewer, renderers, blend spaces, Smart Primitives and dem
 
 All numbers come from a **Mac mini (2024, model `Mac16,11`) with an Apple M4 Pro**:
 - 14-core CPU (10 performance + 4 efficiency cores), 20-core GPU, 64 GB of unified memory;
-- macOS 27.0 (build 26A428), Python 3.12.11 with MLX 0.32.4, Rust 1.100 with mlx-rs 0.34 (MLX
-  0.32.2), PyTorch 2.15.0 and ONNX Runtime 1.32.0;
+- macOS 27.0 (build 26A428), Python 3.12.11 with MLX 0.32.4, Rust 1.100 with mlx-rs 0.34 at
+  `952b984` (mlx-sys 0.8, MLX 0.32.4), PyTorch 2.15.0 and ONNX Runtime 1.32.0;
 - a quiet machine (load median 2.3, range 1.4–5.8), measured on 2026-11-27.
 
 ### Across backends
