@@ -177,6 +177,10 @@ batch sizes too.
   - serpentine multiply-accumulate order;
   - per-thread load pointers fixed for the whole K loop.
 
+  A direct-fragment 16×16 variant with four in-threadgroup K partitions was correct but slower
+  at N=1 in five paired rounds: +8–9% FP32, +36–38% FP16 and +6–7% BF16. The staged loader is
+  retained; the direct variant is not in the implementation.
+
   Function constants specialize the operand loader per launch, so most of MLX's ~500 kernels fold
   into this one:
   - **A side:** implicit dilated Conv1d with 2× nearest upsampling, concatenation of up to three
