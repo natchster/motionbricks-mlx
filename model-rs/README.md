@@ -165,7 +165,9 @@ batch sizes too.
   encodes the rest. That saves 0.16–0.25 ms per call over one command buffer. Encoding takes
   0.11–0.16 ms, versus MLX's ~2 ms. There is no graph or allocator: every buffer is allocated at
   load time, and so is every GEMM pipeline variant the plans can pick for batch 1..=`max_batch`
-  (each batch is recorded once and discarded unrun), so no generation compiles a kernel.
+  (each batch is recorded once and discarded unrun), so no generation compiles a kernel. Indirect
+  command-buffer replay passed the full test suite but did not improve generation time (batch-one
+  results ranged from 1% faster to nearly 5% slower), so it is not enabled.
 - **One element type `T`** (`float`, `half` or `bfloat`) for all network tensors, chosen when the
   kernels are compiled. Accumulation, softmax, LayerNorm statistics, masks and the rig are float.
   **INT8** keeps FP32 activations and stores the transformer projections in MLX's affine format
