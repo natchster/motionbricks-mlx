@@ -178,8 +178,9 @@ batch sizes too.
   - per-thread load pointers fixed for the whole K loop.
 
   A direct-fragment 16×16 variant with four in-threadgroup K partitions was correct but slower
-  at N=1 in five paired rounds: +8–9% FP32, +36–38% FP16 and +6–7% BF16. The staged loader is
-  retained; the direct variant is not in the implementation.
+  at N=1 in five paired rounds: +8–9% FP32, +36–38% FP16 and +6–7% BF16. An affine INT8 variant
+  using packed-fragment dequantization was also correct but 9–11% slower. The staged loader is
+  retained; neither direct variant is in the implementation.
 
   Function constants specialize the operand loader per launch, so most of MLX's ~500 kernels fold
   into this one:
