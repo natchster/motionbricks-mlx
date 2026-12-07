@@ -357,7 +357,9 @@ and the paired speedup. Per-round ranges, GPU times and the mlx-rs port are in
 - **Tuned on one GPU.** The plan table was measured on an M4 Pro (20-core GPU) and is used on
   GPUs named "Apple M4 Pro". Other Apple GPUs
   use the fitted rule; here its GEMMs take 1–7% longer than the table's. Run `gemm-tune` with
-  `TUNE_TABLE=<file>`, then `MB_PLAN_TABLE=<file>`, to tune another machine.
+  `TUNE_TABLE=<file>`, then `MB_PLAN_TABLE=<file>`, to tune another machine. No NAX backend is
+  included: the M4 Pro used for validation has no NAX support, so an M5/M6 path cannot be tested
+  here and is not enabled unverified.
 - **INT8 is a weight format, not faster math.** Like in MLX, the activations stay FP32 and the
   projections are dequantized inside the GEMM. INT8 matches BF16 at N=1 (4.0 ms), because weight
   streaming dominates there. From N=2 on, BF16 or FP16 is faster.
