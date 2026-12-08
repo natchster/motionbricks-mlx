@@ -310,6 +310,8 @@ pub struct Kernels {
     /// Row-wise split-K reduce with a fused add-residual + LayerNorm (the post-norm
     /// transformer's GEMM pairs run through it; see [`Self::run_ln`]).
     pub reduce_ln: Pipeline,
+    /// Use 512 threads for fused reduces of at least 256 rows (`MB_LN_512=0` disables).
+    pub ln_512: bool,
     pub dummy: Buf,
     pub dummy_t: Buf,
     /// Split-K partial sums. Its length caps splits * M * N (larger plans use fewer splits).
@@ -350,6 +352,7 @@ impl Kernels {
             scalar_attention: false,
             add_ln: gpu.pipeline("add_layernorm")?,
             reduce_ln: gpu.pipeline("gemm_reduce_ln")?,
+            ln_512: std::env::var_os("MB_LN_512").map_or(true, |v| v != "0"),
             dummy: gpu.buffer(4),
             dummy_t: gpu.buffer_t(4),
             partial: gpu.buffer(len),
@@ -550,7 +553,8 @@ impl Kernels {
             Arg::Buf(g.y.0, g.y.1),
             Arg::Bytes(bytemuck::bytes_of(&rl)),
         ];
-        rec.dispatch(&self.reduce_ln, &args, (m, 1, 1), (1024, 1, 1));
+        let threads = if self.ln_512 && m >= 256 { 512 } else { 1024 };
+        rec.dispatch(&self.reduce_ln, &args, (m, 1, 1), (threads, 1, 1));
     }
 
     /// Plain linear + residual + LayerNorm (low-latency mode): `y = LN(x + (A Wᵀ + b))`.

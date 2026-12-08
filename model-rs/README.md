@@ -223,9 +223,10 @@ batch sizes too.
   `Linear → +residual → LayerNorm` pairs (48 of them at N=1) run as two dispatches instead of
   three: the GEMM always writes split-K partials (the `fc_partial` function constant forces the
   partial path even for plans that don't split K), then one row-wise reduce per pair sums the
-  partials, adds the bias and residual, and LayerNorms the row — 1024 threads per row, float4
-  loads, threadgroup reductions. That saves the dispatch and the intermediate tensor's round trip
-  per pair, worth ~3–7% of single-request GPU time (and it rounds the GEMM output *less* often
+  partials, adds the bias and residual, and LayerNorms the row with float4 partial loads and
+  threadgroup reductions. Small launches use 1024 threads per row; launches of at least 256 rows
+  use 512, worth 0.5–0.8% at N=16/32 (`MB_LN_512=0` restores 1024). That saves the dispatch and
+  the intermediate tensor's round trip per pair, worth ~3–7% of single-request GPU time (and it rounds the GEMM output *less* often
   than the unfused order). Two alternatives measured and rejected: forcing split-K off loses more
   in the GEMM than the reduce saves, and a 256-thread row kernel can't stream the partials fast
   enough (the reduce dominated the fusion). A float4 variance pass passed the full suite but
