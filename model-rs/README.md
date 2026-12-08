@@ -187,7 +187,9 @@ batch sizes too.
   M-first launch ordering for weight reuse passed the full suite but did not improve throughput
   (typically 1–2% slower), so N-first ordering is retained. Plain dense launches use eight-element
   vector loads in FP16 (about 1% faster); BF16 was about 0.5% slower and keeps four-element loads.
-  `MB_GEMM_VEC8=0` disables the FP16-wide loader.
+  `MB_GEMM_VEC8=0` disables the FP16-wide loader. A double-buffered dense small-tile variant
+  passed the full suite, but four paired FP32 rounds were 34% slower at N=1 and 18% slower at
+  N=32; the extra threadgroup storage cost more than prefetching saved, so it is not retained.
 
   Function constants specialize the operand loader per launch, so most of MLX's ~500 kernels fold
   into this one:
