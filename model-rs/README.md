@@ -228,7 +228,9 @@ batch sizes too.
   per pair, worth ~3–7% of single-request GPU time (and it rounds the GEMM output *less* often
   than the unfused order). Two alternatives measured and rejected: forcing split-K off loses more
   in the GEMM than the reduce saves, and a 256-thread row kernel can't stream the partials fast
-  enough (the reduce dominated the fusion).
+  enough (the reduce dominated the fusion). A float4 variance pass passed the full suite but
+  changed paired FP32/BF16 generation medians by at most 0.4%, with no consistent N=1 benefit,
+  so the scalar variance loop is retained.
 - **Model kernels** (`model.metal`), one thread per item:
   - G1 forward kinematics and feature extraction (one thread per pose per sequence — 8 per
     sequence — so a single request runs 8 threads instead of 1; the local-root rows, which need
