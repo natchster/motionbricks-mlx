@@ -13,6 +13,7 @@
 using namespace metal;
 
 typedef vec<T, 4> T4;
+typedef vec<T, 8> T8;
 
 // ---------------------------------------------------------------------------------------------
 // GEMM: Y[m, n] = epilogue( sum_k A(m, k) * W[n, k] + bias[n] )
@@ -55,8 +56,10 @@ constant bool fc_up [[function_constant(5)]];      // conv over 2x nearest-upsam
 constant bool fc_q8 [[function_constant(6)]];      // W is INT8 (affine, group 64)
 constant bool fc_vec [[function_constant(7)]];     // all K extents / strides multiples of 4
 constant bool fc_partial [[function_constant(8)]]; // write split-K partials even at splits == 1 (fused reduce paths)
+constant bool fc_vec8 [[function_constant(9)]];   // eight-element dense FP16/BF16 loads
 #define FC(x) (is_function_constant_defined(x) && x)
 constant bool PARTIAL = FC(fc_partial);
+constant bool VEC8 = FC(fc_vec8);
 constant bool PLAIN = FC(fc_plain);
 constant bool CONV = FC(fc_conv);
 constant bool CONCAT = FC(fc_concat);
@@ -183,6 +186,7 @@ template <int BM, int BN, int BK, int WM, int WN>
   constexpr int TM = BM / (8 * WM), TN = BN / (8 * WN);
   constexpr int LDS = BK + 16 / sizeof(T);
   constexpr int SA = (BM * BK / 4 + NT - 1) / NT, SB = (BN * BK / 4 + NT - 1) / NT;
+  constexpr int SA8 = (BM * BK / 8 + NT - 1) / NT, SB8 = (BN * BK / 8 + NT - 1) / NT;
   threadgroup T As[BM * LDS];
   threadgroup T Bs[BN * LDS];
   const int m0 = int(tgid.y) * BM, n0 = int(tgid.x) * BN;
@@ -213,6 +217,21 @@ template <int BM, int BN, int BK, int WM, int WN>
     b_c[s] = (i % (BK / 4)) * 4;
     b_src[s] = W + min(n0 + b_r[s], p.N - 1) * p.K + b_c[s];
   }
+  int a_r8[SA8], a_c8[SA8], b_r8[SB8], b_c8[SB8];
+  device const T* a_src8[SA8];
+  device const T* b_src8[SB8];
+  _Pragma("clang loop unroll(full)") for (int s = 0; s < SA8; s++) {
+    int i = min(int(tid) + s * NT, BM * BK / 8 - 1);
+    a_r8[s] = i / (BK / 8);
+    a_c8[s] = (i % (BK / 8)) * 8;
+    a_src8[s] = A + min(m0 + a_r8[s], p.M - 1) * p.lda + a_c8[s];
+  }
+  _Pragma("clang loop unroll(full)") for (int s = 0; s < SB8; s++) {
+    int i = min(int(tid) + s * NT, BN * BK / 8 - 1);
+    b_r8[s] = i / (BK / 8);
+    b_c8[s] = (i % (BK / 8)) * 8;
+    b_src8[s] = W + min(n0 + b_r8[s], p.N - 1) * p.K + b_c8[s];
+  }
   // INT8 plain path: packed row pointers and the row's group scales/biases (BK divides the
   // quantization group of 64, so one tile column block lies in a single group).
   device const uint* bq_src[SB];
@@ -231,7 +250,12 @@ template <int BM, int BN, int BK, int WM, int WN>
 
   for (int k0 = kbeg; k0 < kend; k0 += BK) {
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    if (PLAIN) {
+    if (VEC8) {
+      _Pragma("clang loop unroll(full)") for (int s = 0; s < SA8; s++)
+        *(threadgroup T8*)(As + a_r8[s] * LDS + a_c8[s]) = *(device const T8*)(a_src8[s] + k0);
+      _Pragma("clang loop unroll(full)") for (int s = 0; s < SB8; s++)
+        *(threadgroup T8*)(Bs + b_r8[s] * LDS + b_c8[s]) = *(device const T8*)(b_src8[s] + k0);
+    } else if (PLAIN) {
       if (CONV) {
         // Tile-aligned implicit conv: the tap (and so the frame offset) is constant per K tile.
         const int tap = k0 / p.conv_cin, c0 = k0 - tap * p.conv_cin;

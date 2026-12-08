@@ -185,7 +185,9 @@ batch sizes too.
   retained; neither direct variant is in the implementation. 128-wide tiles also passed the
   reference tests but improved the best-plan totals at N=32 by only 0.2–0.3% and are not used.
   M-first launch ordering for weight reuse passed the full suite but did not improve throughput
-  (typically 1–2% slower), so N-first ordering is retained.
+  (typically 1–2% slower), so N-first ordering is retained. Plain dense launches use eight-element
+  vector loads in FP16 (about 1% faster); BF16 was about 0.5% slower and keeps four-element loads.
+  `MB_GEMM_VEC8=0` disables the FP16-wide loader.
 
   Function constants specialize the operand loader per launch, so most of MLX's ~500 kernels fold
   into this one:

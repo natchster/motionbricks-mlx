@@ -261,6 +261,26 @@ fn gemm_variants_match_reference_under_every_plan() {
 }
 
 #[test]
+fn gemm_vec8_matches_reference() {
+    let _gpu = gpu_lock();
+    for prec in [Precision::F16, Precision::BF16] {
+        let gpu = Gpu::with_precision(prec).unwrap();
+        let mut k = Kernels::new(&gpu).unwrap();
+        k.vec8 = true;
+        let mut rng = Rand::new(24);
+        let mut c = base("eight-element dense loader", 64, 64, 96, &mut rng);
+        let rt = |v: &mut Vec<f32>| *v = prec.decode(&prec.encode(v));
+        for v in [&mut c.a, &mut c.w, &mut c.bias, &mut c.r, &mut c.missing] {
+            rt(v);
+        }
+        let (got, want) = run_case(&mut k, &gpu, &mut c, None);
+        let e = rel_err(&got, &want, |_| true);
+        let tol = if prec == Precision::F16 { 2e-3 } else { 1e-2 };
+        assert!(e < tol, "{prec:?}: rel err {e}");
+    }
+}
+
+#[test]
 fn gemm_half_precision_matches_reference() {
     let _gpu = gpu_lock();
     for prec in [Precision::F16, Precision::BF16] {

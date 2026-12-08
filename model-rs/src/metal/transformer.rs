@@ -292,6 +292,8 @@ struct Flags {
     vec: bool,
     /// Write split-K partials even when the plan does not split K (fused reduce paths).
     partial: bool,
+    /// Eight-element vector loads for plain dense FP16/BF16 launches.
+    vec8: bool,
 }
 
 /// Kernels used by the runtime; GEMM pipelines are specialized lazily per (tile, flags)
@@ -323,6 +325,8 @@ pub struct Kernels {
     /// When set, every GEMM launch appends (params with plan, INT8) here; for profiling tools.
     pub log: RefCell<Option<Vec<(GemmParams, bool)>>>,
     gemm: RefCell<HashMap<(Tile, Flags), Pipeline>>,
+    /// Experimental eight-element dense loader (`MB_GEMM_VEC8=1`).
+    pub vec8: bool,
     /// While warming up, GEMM pipeline errors are collected here instead of panicking.
     warming: Cell<bool>,
     warm_error: RefCell<Option<anyhow::Error>>,
@@ -355,6 +359,7 @@ impl Kernels {
             cores: gpu.info.cores,
             log: RefCell::new(None),
             gemm: RefCell::new(HashMap::new()),
+            vec8: std::env::var_os("MB_GEMM_VEC8").map_or(gpu.prec == Precision::F16, |v| v != "0"),
             warming: Cell::new(false),
             warm_error: RefCell::new(None),
             gpu: gpu.clone(),
@@ -376,7 +381,7 @@ impl Kernels {
             return p.clone();
         }
         let name = format!("gemm_mma_{}_{}_{}_{}_{}", t.bm, t.bn, t.bk, t.wm, t.wn);
-        let consts = [(0, f.plain), (1, f.conv), (2, f.concat), (3, f.amask), (4, f.arelu), (5, f.up), (6, f.q8), (7, f.vec), (8, f.partial)];
+        let consts = [(0, f.plain), (1, f.conv), (2, f.concat), (3, f.amask), (4, f.arelu), (5, f.up), (6, f.q8), (7, f.vec), (8, f.partial), (9, f.vec8)];
         match self.gpu.specialized(&name, &consts) {
             Ok(p) => {
                 self.gemm.borrow_mut().insert((t, f), p.clone());
@@ -477,13 +482,14 @@ impl Kernels {
         let vec = m4(p.k) && m4(p.lda) && (!conv || m4(p.conv_cin)) && (!concat || (m4(p.k1) && m4(p.k2) && m4(p.lda2) && m4(p.lda3)));
         // The scalar loader (neither plain nor vector) has no INT8 path.
         assert!(!q8 || vec, "INT8 weights need K, lda and the conv/concat extents to be multiples of 4: {p:?}");
+        let plain = vec
+            && m % t.bm == 0
+            && n % t.bn == 0
+            && k % t.bk == 0
+            && (!conv || p.conv_cin as usize % t.bk == 0)
+            && (!concat || (p.k1 as usize % t.bk == 0 && p.k2 as usize % t.bk == 0));
         let flags = Flags {
-            plain: vec
-                && m % t.bm == 0
-                && n % t.bn == 0
-                && k % t.bk == 0
-                && (!conv || p.conv_cin as usize % t.bk == 0)
-                && (!concat || (p.k1 as usize % t.bk == 0 && p.k2 as usize % t.bk == 0)),
+            plain,
             conv,
             concat,
             amask: p.has_mask != 0,
@@ -492,6 +498,7 @@ impl Kernels {
             q8,
             vec,
             partial: false,
+            vec8: self.vec8 && plain && !q8 && !conv && !concat && p.has_mask == 0 && p.a_relu == 0 && p.k % 8 == 0 && p.lda % 8 == 0 && t.bk % 8 == 0 && self.gpu.prec != Precision::F32,
         };
         (p, t, flags)
     }
