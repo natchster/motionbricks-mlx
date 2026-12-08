@@ -15,7 +15,9 @@ use mlx_rs::Array;
 use mlx_rs::ops::{QuantizeOptions, quantize};
 use objc2_metal::MTLComputePipelineState;
 
-use super::{Arg, Buf, Gpu, Pipeline, Precision, REFERENCE_GPU_CORES, Recorder, THREADGROUP_MEMORY};
+use super::{
+    Arg, Buf, Gpu, Pipeline, Precision, REFERENCE_GPU_CORES, Recorder, THREADGROUP_MEMORY,
+};
 use crate::ops::to_vec_f32;
 
 #[repr(C)]
@@ -49,11 +51,17 @@ pub struct GemmParams {
     pub r_mod: i32,
 }
 
-
 impl GemmParams {
     /// Plain `Y[M, N] = A[M, K] Wᵀ + b` with contiguous rows.
     pub fn new(m: usize, n: usize, k: usize) -> Self {
-        GemmParams { m: m as i32, n: n as i32, k: k as i32, lda: k as i32, ldy: n as i32, ..Default::default() }
+        GemmParams {
+            m: m as i32,
+            n: n as i32,
+            k: k as i32,
+            lda: k as i32,
+            ldy: n as i32,
+            ..Default::default()
+        }
     }
 }
 
@@ -68,7 +76,6 @@ struct AttnParams {
     has_pad: i32,
     scale: f32,
 }
-
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -87,7 +94,6 @@ struct ReduceLnParams {
     ldy: i32,
     eps: f32,
 }
-
 
 pub const ACT_NONE: i32 = 0;
 pub const ACT_RELU: i32 = 1;
@@ -182,8 +188,22 @@ impl PlanKey {
         let t = plan.tile;
         format!(
             "{} {} {} {} {} {} {} {} {} {}  {} {} {} {} {} {}",
-            prec.name(), self.m, self.n, self.k, self.taps, self.up, self.concat as i32, self.mask as i32, self.arelu as i32, self.q8 as i32,
-            t.bm, t.bn, t.bk, t.wm, t.wn, plan.splits
+            prec.name(),
+            self.m,
+            self.n,
+            self.k,
+            self.taps,
+            self.up,
+            self.concat as i32,
+            self.mask as i32,
+            self.arelu as i32,
+            self.q8 as i32,
+            t.bm,
+            t.bn,
+            t.bk,
+            t.wm,
+            t.wn,
+            plan.splits
         )
     }
 }
@@ -203,18 +223,30 @@ pub const M4_PRO_PLANS: &str = include_str!("plans/apple_m4_pro.txt");
 /// measured on them. Returns the plans and a description of where they came from.
 fn plan_table(gpu: &Gpu) -> Result<(HashMap<PlanKey, Plan>, String)> {
     match std::env::var_os("MB_PLAN_TABLE") {
-        Some(v) if v == "0" => Ok((HashMap::new(), "none (MB_PLAN_TABLE=0): fallback rule".into())),
+        Some(v) if v == "0" => Ok((
+            HashMap::new(),
+            "none (MB_PLAN_TABLE=0): fallback rule".into(),
+        )),
         Some(v) if !v.is_empty() => {
             let path = PathBuf::from(v);
-            let text = std::fs::read_to_string(&path).with_context(|| format!("MB_PLAN_TABLE {}", path.display()))?;
-            let plans = parse_plans(&text, gpu.prec).with_context(|| format!("MB_PLAN_TABLE {}", path.display()))?;
+            let text = std::fs::read_to_string(&path)
+                .with_context(|| format!("MB_PLAN_TABLE {}", path.display()))?;
+            let plans = parse_plans(&text, gpu.prec)
+                .with_context(|| format!("MB_PLAN_TABLE {}", path.display()))?;
             Ok((plans, format!("MB_PLAN_TABLE {}", path.display())))
         }
         _ if gpu.info.name == "Apple M4 Pro" => {
-            let plans = parse_plans(M4_PRO_PLANS, gpu.prec).context("built-in plan table plans/apple_m4_pro.txt")?;
+            let plans = parse_plans(M4_PRO_PLANS, gpu.prec)
+                .context("built-in plan table plans/apple_m4_pro.txt")?;
             Ok((plans, "built-in table plans/apple_m4_pro.txt".into()))
         }
-        _ => Ok((HashMap::new(), format!("none for {}: fallback rule for {} GPU cores", gpu.info.name, gpu.info.cores))),
+        _ => Ok((
+            HashMap::new(),
+            format!(
+                "none for {}: fallback rule for {} GPU cores",
+                gpu.info.name, gpu.info.cores
+            ),
+        )),
     }
 }
 
@@ -275,7 +307,19 @@ pub struct GemmCall<'a> {
 
 impl<'a> GemmCall<'a> {
     pub fn new(a: &'a Buf, w: &'a Weight, bias: &'a Buf, y: &'a Buf, p: GemmParams) -> Self {
-        GemmCall { a: (a, 0), w, bias, y: (y, 0), p, amask: None, res: None, a2: None, a3: None, ymask: None, missing: None }
+        GemmCall {
+            a: (a, 0),
+            w,
+            bias,
+            y: (y, 0),
+            p,
+            amask: None,
+            res: None,
+            a2: None,
+            a3: None,
+            ymask: None,
+            missing: None,
+        }
     }
 }
 
@@ -384,7 +428,18 @@ impl Kernels {
             return p.clone();
         }
         let name = format!("gemm_mma_{}_{}_{}_{}_{}", t.bm, t.bn, t.bk, t.wm, t.wn);
-        let consts = [(0, f.plain), (1, f.conv), (2, f.concat), (3, f.amask), (4, f.arelu), (5, f.up), (6, f.q8), (7, f.vec), (8, f.partial), (9, f.vec8)];
+        let consts = [
+            (0, f.plain),
+            (1, f.conv),
+            (2, f.concat),
+            (3, f.amask),
+            (4, f.arelu),
+            (5, f.up),
+            (6, f.q8),
+            (7, f.vec),
+            (8, f.partial),
+            (9, f.vec8),
+        ];
         match self.gpu.specialized(&name, &consts) {
             Ok(p) => {
                 self.gemm.borrow_mut().insert((t, f), p.clone());
@@ -392,7 +447,9 @@ impl Kernels {
             }
             Err(e) if self.warming.get() => {
                 // The warm-up recording is discarded, never run: any pipeline stands in.
-                self.warm_error.borrow_mut().get_or_insert(e.context(format!("{f:?}")));
+                self.warm_error
+                    .borrow_mut()
+                    .get_or_insert(e.context(format!("{f:?}")));
                 self.reduce.clone()
             }
             Err(e) => panic!("{:#}", e.context(format!("{f:?}"))),
@@ -435,9 +492,21 @@ impl Kernels {
         let (g_tile, g_split) = (tile_per_core * self.cores, split_per_core * self.cores);
         let cap = Self::heuristic_split_cap(self.cores);
         let groups = |t: &Tile| m.div_ceil(t.bm) * n.div_ceil(t.bn);
-        let fits: Vec<Tile> = prefs.iter().copied().filter(|t| (m.div_ceil(t.bm) * t.bm) as f64 <= m as f64 * (1.0 + waste)).collect();
-        let fits = if fits.is_empty() { vec![*prefs.last().unwrap()] } else { fits };
-        let tile = fits.iter().copied().find(|t| groups(t) >= g_tile).unwrap_or(*fits.last().unwrap());
+        let fits: Vec<Tile> = prefs
+            .iter()
+            .copied()
+            .filter(|t| (m.div_ceil(t.bm) * t.bm) as f64 <= m as f64 * (1.0 + waste))
+            .collect();
+        let fits = if fits.is_empty() {
+            vec![*prefs.last().unwrap()]
+        } else {
+            fits
+        };
+        let tile = fits
+            .iter()
+            .copied()
+            .find(|t| groups(t) >= g_tile)
+            .unwrap_or(*fits.last().unwrap());
         let mut splits = 1;
         while groups(&tile) * splits < g_split && k / (splits * 2) >= 64 && splits < cap {
             splits *= 2;
@@ -449,7 +518,10 @@ impl Kernels {
     /// proportion to the core count (powers of two: 16 for 40 cores, 32 for 80), so that small
     /// launches can still fill larger GPUs.
     pub fn heuristic_split_cap(cores: usize) -> usize {
-        (8 * cores).div_ceil(REFERENCE_GPU_CORES).next_power_of_two().max(8)
+        (8 * cores)
+            .div_ceil(REFERENCE_GPU_CORES)
+            .next_power_of_two()
+            .max(8)
     }
 
     /// The plan for a launch: forced, else tuned, else the heuristic.
@@ -458,12 +530,19 @@ impl Kernels {
             return f;
         }
         let (m, n, k) = (p.m as usize, p.n as usize, p.k as usize);
-        self.table.get(&PlanKey::of(p, q8)).copied().unwrap_or_else(|| self.heuristic(m, n, k, q8))
+        self.table
+            .get(&PlanKey::of(p, q8))
+            .copied()
+            .unwrap_or_else(|| self.heuristic(m, n, k, q8))
     }
 
     /// Largest number of K splits a plan of this `Kernels` can ask for.
     pub fn max_splits(&self) -> usize {
-        self.table.values().map(|p| p.splits).chain(self.force.map(|p| p.splits)).fold(Self::heuristic_split_cap(self.cores), usize::max)
+        self.table
+            .values()
+            .map(|p| p.splits)
+            .chain(self.force.map(|p| p.splits))
+            .fold(Self::heuristic_split_cap(self.cores), usize::max)
     }
 
     /// The launch of `p`: parameters with the K split filled in, tile and loader flags.
@@ -471,7 +550,9 @@ impl Kernels {
         let mut p = *p;
         let (m, n, k) = (p.m as usize, p.n as usize, p.k as usize);
         let mut plan = self.plan_for(&p, q8);
-        while plan.splits > 1 && (plan.splits * m * n > self.partial.len() || k / plan.splits < plan.tile.bk) {
+        while plan.splits > 1
+            && (plan.splits * m * n > self.partial.len() || k / plan.splits < plan.tile.bk)
+        {
             plan.splits /= 2;
         }
         let t = plan.tile;
@@ -482,9 +563,15 @@ impl Kernels {
         let conv = p.conv_taps > 1;
         let concat = p.k1 > 0;
         let m4 = |v: i32| v % 4 == 0;
-        let vec = m4(p.k) && m4(p.lda) && (!conv || m4(p.conv_cin)) && (!concat || (m4(p.k1) && m4(p.k2) && m4(p.lda2) && m4(p.lda3)));
+        let vec = m4(p.k)
+            && m4(p.lda)
+            && (!conv || m4(p.conv_cin))
+            && (!concat || (m4(p.k1) && m4(p.k2) && m4(p.lda2) && m4(p.lda3)));
         // The scalar loader (neither plain nor vector) has no INT8 path.
-        assert!(!q8 || vec, "INT8 weights need K, lda and the conv/concat extents to be multiples of 4: {p:?}");
+        assert!(
+            !q8 || vec,
+            "INT8 weights need K, lda and the conv/concat extents to be multiples of 4: {p:?}"
+        );
         let plain = vec
             && m % t.bm == 0
             && n % t.bn == 0
@@ -501,7 +588,17 @@ impl Kernels {
             q8,
             vec,
             partial: false,
-            vec8: self.vec8 && plain && !q8 && !conv && !concat && p.has_mask == 0 && p.a_relu == 0 && p.k % 8 == 0 && p.lda % 8 == 0 && t.bk % 8 == 0 && self.gpu.prec != Precision::F32,
+            vec8: self.vec8
+                && plain
+                && !q8
+                && !conv
+                && !concat
+                && p.has_mask == 0
+                && p.a_relu == 0
+                && p.k % 8 == 0
+                && p.lda % 8 == 0
+                && t.bk % 8 == 0
+                && self.gpu.prec != Precision::F32,
         };
         (p, t, flags)
     }
@@ -514,9 +611,24 @@ impl Kernels {
     pub fn run_ln(&self, rec: &mut Recorder, g: &GemmCall, x: &Buf, ln_w: &Buf, ln_b: &Buf) {
         let q8 = matches!(g.w, Weight::Q8(_));
         // Row width cap of the fused kernel's threadgroup row buffer (kernels.metal).
-        assert!(g.p.n <= 3072 && g.p.n % 4 == 0, "run_ln needs a row width <= 3072 and a multiple of 4: {:?}", g.p);
+        assert!(
+            g.p.n <= 3072 && g.p.n % 4 == 0,
+            "run_ln needs a row width <= 3072 and a multiple of 4: {:?}",
+            g.p
+        );
         let (p, t, mut flags) = self.resolve(&g.p, q8);
-        assert!(!flags.conv && !flags.concat && !flags.amask && !flags.arelu && g.p.act == ACT_NONE && g.res.is_none() && g.ymask.is_none() && g.missing.is_none(), "run_ln needs a plain linear: {:?}", g.p);
+        assert!(
+            !flags.conv
+                && !flags.concat
+                && !flags.amask
+                && !flags.arelu
+                && g.p.act == ACT_NONE
+                && g.res.is_none()
+                && g.ymask.is_none()
+                && g.missing.is_none(),
+            "run_ln needs a plain linear: {:?}",
+            g.p
+        );
         flags.partial = true;
         let (m, n) = (p.m as usize, p.n as usize);
         let pso = self.pipeline(t, flags);
@@ -542,8 +654,19 @@ impl Kernels {
             Arg::Buf(qb, 0),
             Arg::Buf(&self.partial, 0),
         ];
-        rec.dispatch(&pso, &args, (n.div_ceil(t.bn), m.div_ceil(t.bm), p.splits as usize), (t.wm * t.wn * 32, 1, 1));
-        let rl = ReduceLnParams { m: p.m, n: p.n, splits: p.splits, ldy: p.ldy, eps: 1e-5 };
+        rec.dispatch(
+            &pso,
+            &args,
+            (n.div_ceil(t.bn), m.div_ceil(t.bm), p.splits as usize),
+            (t.wm * t.wn * 32, 1, 1),
+        );
+        let rl = ReduceLnParams {
+            m: p.m,
+            n: p.n,
+            splits: p.splits,
+            ldy: p.ldy,
+            eps: 1e-5,
+        };
         let args = [
             Arg::Buf(&self.partial, 0),
             Arg::Buf(g.bias, 0),
@@ -559,8 +682,27 @@ impl Kernels {
 
     /// Plain linear + residual + LayerNorm (low-latency mode): `y = LN(x + (A Wᵀ + b))`.
     #[allow(clippy::too_many_arguments)]
-    pub fn linear_ln(&self, rec: &mut Recorder, a: &Buf, w: &Weight, bias: &Buf, x: &Buf, ln_w: &Buf, ln_b: &Buf, y: &Buf, m: usize, n: usize, k: usize) {
-        self.run_ln(rec, &GemmCall::new(a, w, bias, y, GemmParams::new(m, n, k)), x, ln_w, ln_b);
+    pub fn linear_ln(
+        &self,
+        rec: &mut Recorder,
+        a: &Buf,
+        w: &Weight,
+        bias: &Buf,
+        x: &Buf,
+        ln_w: &Buf,
+        ln_b: &Buf,
+        y: &Buf,
+        m: usize,
+        n: usize,
+        k: usize,
+    ) {
+        self.run_ln(
+            rec,
+            &GemmCall::new(a, w, bias, y, GemmParams::new(m, n, k)),
+            x,
+            ln_w,
+            ln_b,
+        );
     }
 
     /// `Y = epilogue(A Wᵀ + b)` with the planned kernel (plus a reduce dispatch when split over K).
@@ -595,7 +737,12 @@ impl Kernels {
             Arg::Buf(qb, 0),
             Arg::Buf(&self.partial, 0),
         ];
-        rec.dispatch(&pso, &args, (n.div_ceil(t.bn), m.div_ceil(t.bm), splits), (t.wm * t.wn * 32, 1, 1));
+        rec.dispatch(
+            &pso,
+            &args,
+            (n.div_ceil(t.bn), m.div_ceil(t.bm), splits),
+            (t.wm * t.wn * 32, 1, 1),
+        );
         if splits > 1 {
             let args = [
                 Arg::Buf(&self.partial, 0),
@@ -606,31 +753,78 @@ impl Kernels {
                 Arg::Buf(g.ymask.unwrap_or(d), 0),
                 Arg::Buf(g.missing.unwrap_or(dt), 0),
             ];
-            rec.dispatch(&self.reduce, &args, ((m * n).div_ceil(256), 1, 1), (256, 1, 1));
+            rec.dispatch(
+                &self.reduce,
+                &args,
+                ((m * n).div_ceil(256), 1, 1),
+                (256, 1, 1),
+            );
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn linear(&self, rec: &mut Recorder, a: &Buf, w: &Weight, bias: &Buf, y: &Buf, m: usize, n: usize, k: usize, act: i32) {
+    pub fn linear(
+        &self,
+        rec: &mut Recorder,
+        a: &Buf,
+        w: &Weight,
+        bias: &Buf,
+        y: &Buf,
+        m: usize,
+        n: usize,
+        k: usize,
+        act: i32,
+    ) {
         let mut p = GemmParams::new(m, n, k);
         p.act = act;
         self.run(rec, &GemmCall::new(a, w, bias, y, p));
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn add_layernorm(&self, rec: &mut Recorder, x: &Buf, r: &Buf, w: &Buf, b: &Buf, y: &Buf, rows: usize, d: usize) {
-        let p = LnParams { d: d as i32, eps: 1e-5 };
-        let args = [Arg::Buf(x, 0), Arg::Buf(r, 0), Arg::Buf(w, 0), Arg::Buf(b, 0), Arg::Buf(y, 0), Arg::Bytes(bytemuck::bytes_of(&p))];
+    pub fn add_layernorm(
+        &self,
+        rec: &mut Recorder,
+        x: &Buf,
+        r: &Buf,
+        w: &Buf,
+        b: &Buf,
+        y: &Buf,
+        rows: usize,
+        d: usize,
+    ) {
+        let p = LnParams {
+            d: d as i32,
+            eps: 1e-5,
+        };
+        let args = [
+            Arg::Buf(x, 0),
+            Arg::Buf(r, 0),
+            Arg::Buf(w, 0),
+            Arg::Buf(b, 0),
+            Arg::Buf(y, 0),
+            Arg::Bytes(bytemuck::bytes_of(&p)),
+        ];
         rec.dispatch(&self.add_ln, &args, (rows, 1, 1), (256, 1, 1));
     }
 
     /// Whether [`Kernels::attention`] supports `l` tokens of head dimension `hd`.
     pub fn attention_supported(l: usize, hd: usize) -> bool {
-        l <= MAX_ATTENTION_LEN && (MMA_HEAD_DIMS.contains(&hd) || 3 * l * (hd + 1) * 4 <= THREADGROUP_MEMORY)
+        l <= MAX_ATTENTION_LEN
+            && (MMA_HEAD_DIMS.contains(&hd) || 3 * l * (hd + 1) * 4 <= THREADGROUP_MEMORY)
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn attention(&self, rec: &mut Recorder, qkv: &Buf, pad: Option<&Buf>, out: &Buf, b: usize, l: usize, d: usize, h: usize) {
+    pub fn attention(
+        &self,
+        rec: &mut Recorder,
+        qkv: &Buf,
+        pad: Option<&Buf>,
+        out: &Buf,
+        b: usize,
+        l: usize,
+        d: usize,
+        h: usize,
+    ) {
         let hd = d / h;
         let p = AttnParams {
             b: b as i32,
@@ -641,24 +835,45 @@ impl Kernels {
             has_pad: pad.is_some() as i32,
             scale: (1.0 / (hd as f64).sqrt()) as f32,
         };
-        let args = [Arg::Buf(qkv, 0), Arg::Buf(pad.unwrap_or(&self.dummy), 0), Arg::Buf(out, 0), Arg::Bytes(bytemuck::bytes_of(&p))];
+        let args = [
+            Arg::Buf(qkv, 0),
+            Arg::Buf(pad.unwrap_or(&self.dummy), 0),
+            Arg::Buf(out, 0),
+            Arg::Bytes(bytemuck::bytes_of(&p)),
+        ];
         let lp = if l <= 16 { 16 } else { 32 };
-        if let Some(pso) = self.attention_mma.get(&(lp, hd)).filter(|_| l <= MAX_ATTENTION_LEN && !self.scalar_attention) {
+        if let Some(pso) = self
+            .attention_mma
+            .get(&(lp, hd))
+            .filter(|_| l <= MAX_ATTENTION_LEN && !self.scalar_attention)
+        {
             rec.dispatch(pso, &args, (b * h, 1, 1), (lp * 4, 1, 1));
             return;
         }
         // Scalar fallback (not used by the model: its head dims have MMA kernels).
-        assert!(l <= MAX_ATTENTION_LEN && h > 0 && d % h == 0, "attention: {l} tokens, d {d}, {h} heads unsupported (<= {MAX_ATTENTION_LEN} tokens)");
+        assert!(
+            l <= MAX_ATTENTION_LEN && h > 0 && d % h == 0,
+            "attention: {l} tokens, d {d}, {h} heads unsupported (<= {MAX_ATTENTION_LEN} tokens)"
+        );
         let smem = 3 * l * (hd + 1) * 4;
-        assert!(smem <= THREADGROUP_MEMORY, "scalar attention: {l} tokens of head dim {hd} need {smem} bytes of threadgroup memory");
-        assert!(l * 32 <= self.attention.maxTotalThreadsPerThreadgroup(), "scalar attention: {l} tokens need {} threads per threadgroup", l * 32);
+        assert!(
+            smem <= THREADGROUP_MEMORY,
+            "scalar attention: {l} tokens of head dim {hd} need {smem} bytes of threadgroup memory"
+        );
+        assert!(
+            l * 32 <= self.attention.maxTotalThreadsPerThreadgroup(),
+            "scalar attention: {l} tokens need {} threads per threadgroup",
+            l * 32
+        );
         rec.threadgroup_memory(smem, 0);
         rec.dispatch(&self.attention, &args, (b * h, 1, 1), (l * 32, 1, 1));
     }
 }
 
 fn tensor<'a>(tensors: &'a HashMap<String, Array>, name: &str) -> Result<&'a Array> {
-    tensors.get(name).ok_or_else(|| anyhow!("missing weight {name}"))
+    tensors
+        .get(name)
+        .ok_or_else(|| anyhow!("missing weight {name}"))
 }
 
 /// Upload a tensor converted to the network element type `T`.
@@ -667,17 +882,33 @@ pub fn upload(gpu: &Gpu, tensors: &HashMap<String, Array>, name: &str) -> Result
 }
 
 /// Upload a projection weight, dense or INT8-quantized exactly like `mlx.nn.quantize` (affine, group 64).
-pub fn upload_weight(gpu: &Gpu, tensors: &HashMap<String, Array>, name: &str, int8: bool) -> Result<Weight> {
+pub fn upload_weight(
+    gpu: &Gpu,
+    tensors: &HashMap<String, Array>,
+    name: &str,
+    int8: bool,
+) -> Result<Weight> {
     if !int8 {
         return Ok(Weight::Dense(upload(gpu, tensors, name)?));
     }
     let w = tensor(tensors, name)?;
-    let (q, scales, biases) = quantize(w, QuantizeOptions { group_size: Some(64), bits: Some(8), ..Default::default() })
-        .map_err(|e| anyhow!("quantizing {name}: {e:?}"))?;
+    let (q, scales, biases) = quantize(
+        w,
+        QuantizeOptions {
+            group_size: Some(64),
+            bits: Some(8),
+            ..Default::default()
+        },
+    )
+    .map_err(|e| anyhow!("quantizing {name}: {e:?}"))?;
     let biases = biases.ok_or_else(|| anyhow!("affine quantization returned no biases"))?;
     q.eval()?;
     let qv: Vec<u32> = q.as_slice::<u32>().to_vec();
-    Ok(Weight::Q8(QWeight { q: gpu.upload_u32(&qv), scales: gpu.upload(&to_vec_f32(&scales)?), biases: gpu.upload(&to_vec_f32(&biases)?) }))
+    Ok(Weight::Q8(QWeight {
+        q: gpu.upload_u32(&qv),
+        scales: gpu.upload(&to_vec_f32(&scales)?),
+        biases: gpu.upload(&to_vec_f32(&biases)?),
+    }))
 }
 
 struct Layer {
@@ -722,13 +953,23 @@ impl Scratch {
 
     /// Whether these buffers hold `rows` tokens of a transformer of width `d` and FFN width `ffn`.
     pub fn fits(&self, rows: usize, d: usize, ffn: usize) -> bool {
-        self.x2.len() >= rows * d && self.qkv.len() >= rows * 3 * d && self.attn.len() >= rows * d && self.ff.len() >= rows * ffn
+        self.x2.len() >= rows * d
+            && self.qkv.len() >= rows * 3 * d
+            && self.attn.len() >= rows * d
+            && self.ff.len() >= rows * ffn
     }
 }
 
 impl Transformer {
     /// `int8`: quantize the four projections of every layer (as the Python port's `quantize(8)`).
-    pub fn load(gpu: &Gpu, tensors: &HashMap<String, Array>, prefix: &str, n_layers: usize, heads: usize, int8: bool) -> Result<Self> {
+    pub fn load(
+        gpu: &Gpu,
+        tensors: &HashMap<String, Array>,
+        prefix: &str,
+        n_layers: usize,
+        heads: usize,
+        int8: bool,
+    ) -> Result<Self> {
         let d = tensor(tensors, &format!("{prefix}.layers.0.norm1.weight"))?.dim(0) as usize;
         let ffn = tensor(tensors, &format!("{prefix}.layers.0.linear1.bias"))?.dim(0) as usize;
         if heads == 0 || d % heads != 0 {
@@ -754,21 +995,39 @@ impl Transformer {
                 n2_b: u("norm2.bias")?,
             });
         }
-        Ok(Transformer { layers, d, heads, ffn })
+        Ok(Transformer {
+            layers,
+            d,
+            heads,
+            ffn,
+        })
     }
 
     /// In place on `x` (batch * len rows of d). `pad`: (batch, len) float, 1 = padded key.
     #[allow(clippy::too_many_arguments)]
-    pub fn encode(&self, k: &Kernels, rec: &mut Recorder, x: &Buf, pad: Option<&Buf>, batch: usize, len: usize, s: &Scratch) {
+    pub fn encode(
+        &self,
+        k: &Kernels,
+        rec: &mut Recorder,
+        x: &Buf,
+        pad: Option<&Buf>,
+        batch: usize,
+        len: usize,
+        s: &Scratch,
+    ) {
         let (rows, d, f) = (batch * len, self.d, self.ffn);
         for l in &self.layers {
             k.linear(rec, x, &l.in_w, &l.in_b, &s.qkv, rows, 3 * d, d, ACT_NONE);
             k.attention(rec, &s.qkv, pad, &s.attn, batch, len, d, self.heads);
             // Fused: GEMM partials -> row reduce with add-residual + LayerNorm (one dispatch
             // fewer per pair than GEMM + add_layernorm, and no intermediate tensor round trip).
-            k.linear_ln(rec, &s.attn, &l.out_w, &l.out_b, x, &l.n1_w, &l.n1_b, &s.x2, rows, d, d);
+            k.linear_ln(
+                rec, &s.attn, &l.out_w, &l.out_b, x, &l.n1_w, &l.n1_b, &s.x2, rows, d, d,
+            );
             k.linear(rec, &s.x2, &l.l1_w, &l.l1_b, &s.ff, rows, f, d, ACT_RELU);
-            k.linear_ln(rec, &s.ff, &l.l2_w, &l.l2_b, &s.x2, &l.n2_w, &l.n2_b, x, rows, d, f);
+            k.linear_ln(
+                rec, &s.ff, &l.l2_w, &l.l2_b, &s.x2, &l.n2_w, &l.n2_b, x, rows, d, f,
+            );
         }
     }
 }

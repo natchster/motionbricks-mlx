@@ -14,7 +14,11 @@ use super::math::{Transform, blend_transform};
 /// Samples at a fixed rate ending at the latest recorded pose: (lower frame, upper frame, blend)
 /// per sample. Samples before the available history clamp to its oldest pose. An empty history
 /// gives no samples.
-pub fn history_sample_indices(delta_times: &[f32], num_samples: usize, sample_rate: f32) -> Vec<(usize, usize, f32)> {
+pub fn history_sample_indices(
+    delta_times: &[f32],
+    num_samples: usize,
+    sample_rate: f32,
+) -> Vec<(usize, usize, f32)> {
     let n = delta_times.len();
     if n == 0 || num_samples == 0 {
         return Vec::new();
@@ -27,7 +31,11 @@ pub fn history_sample_indices(delta_times: &[f32], num_samples: usize, sample_ra
     (0..num_samples)
         .map(|s| {
             let t = first + s as f64 / sample_rate as f64;
-            let upper = pose_times.iter().take_while(|&&p| p as f64 <= t).count().min(n - 1);
+            let upper = pose_times
+                .iter()
+                .take_while(|&&p| p as f64 <= t)
+                .count()
+                .min(n - 1);
             let mut lower = upper.saturating_sub(1);
             let frame_time = (pose_times[upper] - pose_times[lower]) as f64;
             let blend = if frame_time > 0.0 {
@@ -56,7 +64,10 @@ impl<T: Copy> MotionRecorder<T> {
         if capacity == 0 {
             bail!("capacity must be positive");
         }
-        Ok(MotionRecorder { poses: vec![reference_pose.to_vec(); capacity], delta_times: vec![0.0; capacity] })
+        Ok(MotionRecorder {
+            poses: vec![reference_pose.to_vec(); capacity],
+            delta_times: vec![0.0; capacity],
+        })
     }
     pub fn capacity(&self) -> usize {
         self.poses.len()
@@ -97,7 +108,11 @@ impl<T: Copy> MotionRecorder<T> {
     }
     fn check(&self, pose: &[T]) -> Result<()> {
         if pose.len() != self.pose_len() {
-            bail!("pose must match the reference pose's layout ({} values, got {})", self.pose_len(), pose.len());
+            bail!(
+                "pose must match the reference pose's layout ({} values, got {})",
+                self.pose_len(),
+                pose.len()
+            );
         }
         Ok(())
     }
@@ -106,7 +121,10 @@ impl<T: Copy> MotionRecorder<T> {
 /// Copy one to four poses into a token's slots, padding the unused rows with the last pose.
 fn pad<T: Copy, P: AsRef<[T]>>(poses: &[P], slots: &mut [Vec<T>], what: &str) -> Result<usize> {
     if poses.is_empty() || poses.len() > MODEL_POSES_PER_TOKEN {
-        bail!("a context or target token requires 1 to {MODEL_POSES_PER_TOKEN} poses, got {}", poses.len());
+        bail!(
+            "a context or target token requires 1 to {MODEL_POSES_PER_TOKEN} poses, got {}",
+            poses.len()
+        );
     }
     let len = slots[0].len();
     if poses.iter().any(|p| p.as_ref().len() != len) {
@@ -137,7 +155,11 @@ pub struct PoseToken {
 
 impl PoseToken {
     pub fn new(num_joints: usize) -> Self {
-        PoseToken { num_joints, poses: vec![vec![Transform::IDENTITY; num_joints]; MODEL_POSES_PER_TOKEN], num_poses: 0 }
+        PoseToken {
+            num_joints,
+            poses: vec![vec![Transform::IDENTITY; num_joints]; MODEL_POSES_PER_TOKEN],
+            num_poses: 0,
+        }
     }
     pub fn num_joints(&self) -> usize {
         self.num_joints
@@ -160,7 +182,14 @@ impl PoseToken {
         if history.pose_len() != self.num_joints {
             bail!("history and token joint counts do not match");
         }
-        for (k, (lo, up, b)) in history_sample_indices(&history.delta_times, MODEL_POSES_PER_TOKEN, MODEL_SAMPLE_RATE).into_iter().enumerate() {
+        for (k, (lo, up, b)) in history_sample_indices(
+            &history.delta_times,
+            MODEL_POSES_PER_TOKEN,
+            MODEL_SAMPLE_RATE,
+        )
+        .into_iter()
+        .enumerate()
+        {
             let (a, c) = (&history.poses[lo], &history.poses[up]);
             for ((o, x), y) in self.poses[k].iter_mut().zip(a).zip(c) {
                 *o = blend_transform(*x, *y, b);
@@ -194,7 +223,11 @@ pub struct DofToken {
 
 impl DofToken {
     pub fn new(num_dofs: usize) -> Self {
-        DofToken { num_dofs, poses: vec![identity_joint_coordinates(num_dofs); MODEL_POSES_PER_TOKEN], num_poses: 0 }
+        DofToken {
+            num_dofs,
+            poses: vec![identity_joint_coordinates(num_dofs); MODEL_POSES_PER_TOKEN],
+            num_poses: 0,
+        }
     }
     pub fn num_dofs(&self) -> usize {
         self.num_dofs
@@ -217,7 +250,14 @@ impl DofToken {
         if history.pose_len() != self.num_coordinates() {
             bail!("history and token coordinate counts do not match");
         }
-        for (k, (lo, up, b)) in history_sample_indices(&history.delta_times, MODEL_POSES_PER_TOKEN, MODEL_SAMPLE_RATE).into_iter().enumerate() {
+        for (k, (lo, up, b)) in history_sample_indices(
+            &history.delta_times,
+            MODEL_POSES_PER_TOKEN,
+            MODEL_SAMPLE_RATE,
+        )
+        .into_iter()
+        .enumerate()
+        {
             let out = &mut self.poses[k];
             let root = blend_joint_coordinates(&history.poses[lo], &history.poses[up], b, out);
             write_root(root, out);

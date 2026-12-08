@@ -17,7 +17,11 @@ pub fn median(v: &mut [f64]) -> f64 {
     }
     v.sort_by(f64::total_cmp);
     let n = v.len();
-    if n % 2 == 1 { v[n / 2] } else { 0.5 * (v[n / 2 - 1] + v[n / 2]) }
+    if n % 2 == 1 {
+        v[n / 2]
+    } else {
+        0.5 * (v[n / 2 - 1] + v[n / 2])
+    }
 }
 
 /// Nearest-rank percentile, `p` in [0, 1] (NaN when empty). Sorts `v`.
@@ -34,7 +38,9 @@ pub fn parse<T: FromStr>(value: &str, what: &str) -> Result<T>
 where
     T::Err: Display,
 {
-    value.parse().map_err(|e| anyhow::anyhow!("invalid {what} {value:?}: {e}"))
+    value
+        .parse()
+        .map_err(|e| anyhow::anyhow!("invalid {what} {value:?}: {e}"))
 }
 
 /// The positional arguments (an option is an error), for the tools that take no options.

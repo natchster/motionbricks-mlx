@@ -23,17 +23,36 @@ use motionbricks_rs::npy::load_npz;
 fn main() -> Result<()> {
     let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let mut args = positionals()?.into_iter();
-    let prec = args.next().unwrap_or("float32".into()).parse::<Precision>()?.name();
-    let batches = args.map(|v| common::parse(&v, "batch size")).collect::<Result<Vec<usize>>>()?;
-    let batches = if batches.is_empty() { vec![1, 32] } else { batches };
+    let prec = args
+        .next()
+        .unwrap_or("float32".into())
+        .parse::<Precision>()?
+        .name();
+    let batches = args
+        .map(|v| common::parse(&v, "batch size"))
+        .collect::<Result<Vec<usize>>>()?;
+    let batches = if batches.is_empty() {
+        vec![1, 32]
+    } else {
+        batches
+    };
     for name in ["soma", "unitree_g1"] {
         let m = MetalModel::from_checkpoints_with(name, checkpoint_dir(name), 64, prec)?;
         for &batch in &batches {
-            let req = load_npz(here.join("bench/requests").join(format!("{name}_N{batch}.npz")))?;
+            let req = load_npz(
+                here.join("bench/requests")
+                    .join(format!("{name}_N{batch}.npz")),
+            )?;
             m.run(&req)?;
             let d = m.dims(batch, false);
             let time = |f: &dyn Fn(&mut Recorder)| -> f64 {
-                let mut v: Vec<f64> = (0..15).map(|_| { let mut r = Recorder::new(&m.gpu); f(&mut r); wait(&r.commit()) }).collect();
+                let mut v: Vec<f64> = (0..15)
+                    .map(|_| {
+                        let mut r = Recorder::new(&m.gpu);
+                        f(&mut r);
+                        wait(&r.commit())
+                    })
+                    .collect();
                 median(&mut v)
             };
             let input = time(&|r| m.encode_input(r, &d));
@@ -53,7 +72,11 @@ fn main() -> Result<()> {
                     .map(|_| {
                         let t = std::time::Instant::now();
                         let n = m.upload_inputs(&req)?;
-                        let mut r = if chunked { m.recorder() } else { Recorder::new(&m.gpu) };
+                        let mut r = if chunked {
+                            m.recorder()
+                        } else {
+                            Recorder::new(&m.gpu)
+                        };
                         m.encode(&mut r, &m.dims(n, false));
                         wait(&r.commit());
                         std::hint::black_box(m.outputs(n));
@@ -63,8 +86,12 @@ fn main() -> Result<()> {
                 Ok(median(&mut v))
             };
             let (single, chunked) = (e2e(false)?, e2e(true)?);
-            println!("{name:<10} {prec:<8} N={batch:<2} end to end ms: one command buffer {single:.2} | chunked commits {chunked:.2}");
-            println!("{name:<10} {prec:<8} N={batch:<2} GPU ms: input {input:.2} | root {root:.2} | root->pose {r2p:.2} | pose {pose:.2} | vq {vq:.2} | finish {fin:.2} | whole {all:.2} | {dispatches} dispatches");
+            println!(
+                "{name:<10} {prec:<8} N={batch:<2} end to end ms: one command buffer {single:.2} | chunked commits {chunked:.2}"
+            );
+            println!(
+                "{name:<10} {prec:<8} N={batch:<2} GPU ms: input {input:.2} | root {root:.2} | root->pose {r2p:.2} | pose {pose:.2} | vq {vq:.2} | finish {fin:.2} | whole {all:.2} | {dispatches} dispatches"
+            );
         }
     }
     Ok(())

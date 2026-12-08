@@ -23,12 +23,16 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::NSString;
 use objc2_metal::{
-    MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue, MTLComputeCommandEncoder,
-    MTLComputePipelineState, MTLCreateSystemDefaultDevice, MTLDataType, MTLDevice, MTLDispatchType, MTLFunctionConstantValues,
-    MTLLibrary, MTLResourceOptions, MTLSize,
+    MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue,
+    MTLComputeCommandEncoder, MTLComputePipelineState, MTLCreateSystemDefaultDevice, MTLDataType,
+    MTLDevice, MTLDispatchType, MTLFunctionConstantValues, MTLLibrary, MTLResourceOptions, MTLSize,
 };
 
-pub const KERNELS: &str = concat!(include_str!("kernels.metal"), "\n", include_str!("model.metal"));
+pub const KERNELS: &str = concat!(
+    include_str!("kernels.metal"),
+    "\n",
+    include_str!("model.metal")
+);
 
 pub type Device = ProtocolObject<dyn MTLDevice>;
 pub type Pipeline = Retained<ProtocolObject<dyn MTLComputePipelineState>>;
@@ -80,15 +84,30 @@ impl Precision {
     pub fn encode(self, data: &[f32]) -> Vec<u8> {
         match self {
             Precision::F32 => data.iter().flat_map(|v| v.to_le_bytes()).collect(),
-            Precision::F16 => data.iter().flat_map(|v| half::f16::from_f32(*v).to_le_bytes()).collect(),
-            Precision::BF16 => data.iter().flat_map(|v| half::bf16::from_f32(*v).to_le_bytes()).collect(),
+            Precision::F16 => data
+                .iter()
+                .flat_map(|v| half::f16::from_f32(*v).to_le_bytes())
+                .collect(),
+            Precision::BF16 => data
+                .iter()
+                .flat_map(|v| half::bf16::from_f32(*v).to_le_bytes())
+                .collect(),
         }
     }
     pub fn decode(self, bytes: &[u8]) -> Vec<f32> {
         match self {
-            Precision::F32 => bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect(),
-            Precision::F16 => bytes.chunks_exact(2).map(|c| half::f16::from_le_bytes([c[0], c[1]]).to_f32()).collect(),
-            Precision::BF16 => bytes.chunks_exact(2).map(|c| half::bf16::from_le_bytes([c[0], c[1]]).to_f32()).collect(),
+            Precision::F32 => bytes
+                .chunks_exact(4)
+                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect(),
+            Precision::F16 => bytes
+                .chunks_exact(2)
+                .map(|c| half::f16::from_le_bytes([c[0], c[1]]).to_f32())
+                .collect(),
+            Precision::BF16 => bytes
+                .chunks_exact(2)
+                .map(|c| half::bf16::from_le_bytes([c[0], c[1]]).to_f32())
+                .collect(),
         }
     }
 }
@@ -146,12 +165,22 @@ impl Buf {
     }
     /// Copy `bytes` to byte offset `at` (bounds-checked).
     fn write_bytes(&self, at: usize, bytes: &[u8]) {
-        assert!(at + bytes.len() <= self.len * self.elem, "write past buffer end ({} + {} > {} bytes)", at, bytes.len(), self.len * self.elem);
+        assert!(
+            at + bytes.len() <= self.len * self.elem,
+            "write past buffer end ({} + {} > {} bytes)",
+            at,
+            bytes.len(),
+            self.len * self.elem
+        );
         unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), self.ptr().add(at), bytes.len()) };
     }
     /// Copy of the first `n` elements' bytes (bounds-checked).
     fn read_bytes(&self, n: usize) -> Vec<u8> {
-        assert!(n <= self.len, "read past buffer end ({n} > {} elements)", self.len);
+        assert!(
+            n <= self.len,
+            "read past buffer end ({n} > {} elements)",
+            self.len
+        );
         let mut out = vec![0u8; n * self.elem];
         unsafe { std::ptr::copy_nonoverlapping(self.ptr(), out.as_mut_ptr(), out.len()) };
         out
@@ -159,7 +188,11 @@ impl Buf {
     /// Copy of the first `n` 4-byte elements (bounds-checked; one allocation, one copy). `W: Pod`
     /// makes any bit pattern the GPU wrote a valid `W`.
     fn read_words<W: bytemuck::Pod>(&self, n: usize) -> Vec<W> {
-        assert!(n <= self.len, "read past buffer end ({n} > {} elements)", self.len);
+        assert!(
+            n <= self.len,
+            "read past buffer end ({n} > {} elements)",
+            self.len
+        );
         assert_eq!(std::mem::size_of::<W>(), self.elem);
         let mut out = Vec::<W>::with_capacity(n);
         unsafe {
@@ -202,7 +235,11 @@ impl Buf {
     /// intermediate vector. `count` is the number of values (checked against the buffer first).
     pub fn fill_f32(&self, offset: usize, count: usize, values: impl Iterator<Item = f32>) {
         assert_eq!(self.kind, Elem::F32, "fill_f32 on a {:?} buffer", self.kind);
-        assert!(offset + count <= self.len, "write past buffer end ({offset} + {count} > {} elements)", self.len);
+        assert!(
+            offset + count <= self.len,
+            "write past buffer end ({offset} + {count} > {} elements)",
+            self.len
+        );
         let dst = unsafe { (self.ptr() as *mut f32).add(offset) };
         let mut written = 0;
         for v in values.take(count) {
@@ -213,7 +250,12 @@ impl Buf {
     }
     /// Write int32 values at the start of an int32 buffer.
     pub fn write_i32(&self, data: &[i32]) {
-        assert_eq!(self.kind, Elem::I32, "write_i32 on a {:?} buffer", self.kind);
+        assert_eq!(
+            self.kind,
+            Elem::I32,
+            "write_i32 on a {:?} buffer",
+            self.kind
+        );
         self.write_bytes(0, bytemuck::cast_slice(data));
     }
 }
@@ -251,7 +293,10 @@ pub struct GpuInfo {
 impl GpuInfo {
     /// One line for logs, e.g. "Apple M4 Pro (applegpu_g16s, Apple9 family, 20 GPU cores from IORegistry)".
     pub fn summary(&self) -> String {
-        format!("{} ({}, Apple{} family, {} GPU cores from {})", self.name, self.architecture, self.apple_family, self.cores, self.cores_source)
+        format!(
+            "{} ({}, Apple{} family, {} GPU cores from {})",
+            self.name, self.architecture, self.apple_family, self.cores, self.cores_source
+        )
     }
 
     fn query(device: &Device) -> Result<Self> {
@@ -262,7 +307,10 @@ impl GpuInfo {
             .unwrap_or(0);
         let (cores, cores_source) = match std::env::var("MB_GPU_CORES") {
             Ok(v) if !v.trim().is_empty() => {
-                let n: usize = v.trim().parse().map_err(|_| anyhow!("MB_GPU_CORES must be a positive integer, got {v:?}"))?;
+                let n: usize = v
+                    .trim()
+                    .parse()
+                    .map_err(|_| anyhow!("MB_GPU_CORES must be a positive integer, got {v:?}"))?;
                 anyhow::ensure!(n > 0, "MB_GPU_CORES must be a positive integer, got {v:?}");
                 (n, "MB_GPU_CORES")
             }
@@ -285,18 +333,29 @@ impl GpuInfo {
 /// The GPU core count from the IORegistry (`AGXAccelerator` service, `gpu-core-count` property).
 fn ioregistry_gpu_core_count() -> Option<usize> {
     use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString};
-    use objc2_io_kit::{IOObjectRelease, IORegistryEntryCreateCFProperty, IOServiceGetMatchingService, IOServiceMatching, kIOMainPortDefault};
+    use objc2_io_kit::{
+        IOObjectRelease, IORegistryEntryCreateCFProperty, IOServiceGetMatchingService,
+        IOServiceMatching, kIOMainPortDefault,
+    };
 
     // SAFETY: IOServiceMatching gets a NUL-terminated name; IOServiceGetMatchingService consumes a
     // reference to the matching dictionary; the service is released below and the CF objects
     // release themselves.
     let value = unsafe {
         let matching = IOServiceMatching(c"AGXAccelerator".as_ptr())?;
-        let service = IOServiceGetMatchingService(kIOMainPortDefault, Some(CFRetained::<CFDictionary>::from(&*matching)));
+        let service = IOServiceGetMatchingService(
+            kIOMainPortDefault,
+            Some(CFRetained::<CFDictionary>::from(&*matching)),
+        );
         if service == 0 {
             return None;
         }
-        let value = IORegistryEntryCreateCFProperty(service, Some(&CFString::from_static_str("gpu-core-count")), None, 0);
+        let value = IORegistryEntryCreateCFProperty(
+            service,
+            Some(&CFString::from_static_str("gpu-core-count")),
+            None,
+            0,
+        );
         IOObjectRelease(service);
         value?
     };
@@ -326,17 +385,34 @@ impl Gpu {
         let info = GpuInfo::query(&device)?;
         // simdgroup_matrix needs Apple7 (M1) or later; the kernels also assume 32 KB of threadgroup memory.
         if info.apple_family < 7 {
-            bail!("{}: the Metal runtime needs an Apple7-family GPU (M1) or later", info.name);
+            bail!(
+                "{}: the Metal runtime needs an Apple7-family GPU (M1) or later",
+                info.name
+            );
         }
         if info.max_threadgroup_memory < THREADGROUP_MEMORY {
-            bail!("{}: {} bytes of threadgroup memory, the kernels need {THREADGROUP_MEMORY}", info.name, info.max_threadgroup_memory);
+            bail!(
+                "{}: {} bytes of threadgroup memory, the kernels need {THREADGROUP_MEMORY}",
+                info.name,
+                info.max_threadgroup_memory
+            );
         }
         let queue = device.newCommandQueue().context("no command queue")?;
-        let source = format!("#include <metal_stdlib>\ntypedef {} T;\n{KERNELS}", prec.metal());
+        let source = format!(
+            "#include <metal_stdlib>\ntypedef {} T;\n{KERNELS}",
+            prec.metal()
+        );
         let library = device
             .newLibraryWithSource_options_error(&NSString::from_str(&source), None)
             .map_err(|e| anyhow!("Metal compile error: {}", e.localizedDescription()))?;
-        Ok(Gpu { device, queue, prec, info: Rc::new(info), library, pipelines: Rc::new(RefCell::new(HashMap::new())) })
+        Ok(Gpu {
+            device,
+            queue,
+            prec,
+            info: Rc::new(info),
+            library,
+            pipelines: Rc::new(RefCell::new(HashMap::new())),
+        })
     }
 
     /// The Metal device name, e.g. "Apple M4 Pro".
@@ -353,7 +429,13 @@ impl Gpu {
         let values = MTLFunctionConstantValues::new();
         for &(index, value) in consts {
             let mut v = value;
-            unsafe { values.setConstantValue_type_atIndex(NonNull::from(&mut v).cast(), MTLDataType::Bool, index as _) };
+            unsafe {
+                values.setConstantValue_type_atIndex(
+                    NonNull::from(&mut v).cast(),
+                    MTLDataType::Bool,
+                    index as _,
+                )
+            };
         }
         let f = self
             .library
@@ -364,10 +446,16 @@ impl Gpu {
             .newComputePipelineStateWithFunction_error(&f)
             .map_err(|e| anyhow!("pipeline {name}: {}", e.localizedDescription()))?;
         if p.threadExecutionWidth() != SIMD_WIDTH {
-            bail!("pipeline {name}: SIMD-group width {}, the kernels assume {SIMD_WIDTH}", p.threadExecutionWidth());
+            bail!(
+                "pipeline {name}: SIMD-group width {}, the kernels assume {SIMD_WIDTH}",
+                p.threadExecutionWidth()
+            );
         }
         if p.maxTotalThreadsPerThreadgroup() < MAX_THREADGROUP_THREADS {
-            bail!("pipeline {name}: at most {} threads per threadgroup, the dispatches use up to {MAX_THREADGROUP_THREADS}", p.maxTotalThreadsPerThreadgroup());
+            bail!(
+                "pipeline {name}: at most {} threads per threadgroup, the dispatches use up to {MAX_THREADGROUP_THREADS}",
+                p.maxTotalThreadsPerThreadgroup()
+            );
         }
         self.pipelines.borrow_mut().insert(key, p.clone());
         Ok(p)
@@ -380,8 +468,16 @@ impl Gpu {
 
     fn alloc(&self, len: usize, kind: Elem) -> Buf {
         let bytes = (len * kind.size()).max(16);
-        let raw = self.device.newBufferWithLength_options(bytes as _, MTLResourceOptions::StorageModeShared).unwrap_or_else(|| panic!("allocating a {bytes}-byte Metal buffer"));
-        Buf { raw, len, elem: kind.size(), kind }
+        let raw = self
+            .device
+            .newBufferWithLength_options(bytes as _, MTLResourceOptions::StorageModeShared)
+            .unwrap_or_else(|| panic!("allocating a {bytes}-byte Metal buffer"));
+        Buf {
+            raw,
+            len,
+            elem: kind.size(),
+            kind,
+        }
     }
 
     /// A float32 buffer of `len` elements.
@@ -457,8 +553,14 @@ impl Submitted {
         for (i, cb) in self.0.iter().enumerate() {
             let status = cb.status();
             if status != MTLCommandBufferStatus::Completed {
-                let why = cb.error().map(|e| e.localizedDescription().to_string()).unwrap_or_else(|| "no error reported".into());
-                bail!("Metal command buffer {i} of {} did not complete ({status:?}): {why}", self.0.len());
+                let why = cb
+                    .error()
+                    .map(|e| e.localizedDescription().to_string())
+                    .unwrap_or_else(|| "no error reported".into());
+                bail!(
+                    "Metal command buffer {i} of {} did not complete ({status:?}): {why}",
+                    self.0.len()
+                );
             }
         }
         Ok((last.GPUEndTime() - self.0[0].GPUStartTime()) * 1e3)
@@ -474,8 +576,17 @@ pub enum Arg<'a> {
 impl Recorder {
     pub fn new(gpu: &Gpu) -> Self {
         let cb = gpu.command_buffer();
-        let enc = cb.computeCommandEncoderWithDispatchType(MTLDispatchType::Serial).expect("encoder");
-        Recorder { cb, enc, dispatches: 0, queue: gpu.queue.clone(), sent: Vec::new(), flush_at: Vec::new() }
+        let enc = cb
+            .computeCommandEncoderWithDispatchType(MTLDispatchType::Serial)
+            .expect("encoder");
+        Recorder {
+            cb,
+            enc,
+            dispatches: 0,
+            queue: gpu.queue.clone(),
+            sent: Vec::new(),
+            flush_at: Vec::new(),
+        }
     }
 
     /// Commit early at these dispatch counts, so the GPU starts while the CPU is still encoding
@@ -490,7 +601,9 @@ impl Recorder {
         self.enc.endEncoding();
         self.cb.commit();
         let cb = self.queue.commandBuffer().expect("command buffer");
-        let enc = cb.computeCommandEncoderWithDispatchType(MTLDispatchType::Serial).expect("encoder");
+        let enc = cb
+            .computeCommandEncoderWithDispatchType(MTLDispatchType::Serial)
+            .expect("encoder");
         self.enc = enc;
         self.sent.push(std::mem::replace(&mut self.cb, cb));
     }
@@ -502,10 +615,24 @@ impl Recorder {
         }
     }
 
-    pub fn dispatch(&mut self, pso: &Pipeline, args: &[Arg], groups: (usize, usize, usize), threads: (usize, usize, usize)) {
+    pub fn dispatch(
+        &mut self,
+        pso: &Pipeline,
+        args: &[Arg],
+        groups: (usize, usize, usize),
+        threads: (usize, usize, usize),
+    ) {
         self.bind(pso, args);
-        let g = MTLSize { width: groups.0 as _, height: groups.1 as _, depth: groups.2 as _ };
-        let t = MTLSize { width: threads.0 as _, height: threads.1 as _, depth: threads.2 as _ };
+        let g = MTLSize {
+            width: groups.0 as _,
+            height: groups.1 as _,
+            depth: groups.2 as _,
+        };
+        let t = MTLSize {
+            width: threads.0 as _,
+            height: threads.1 as _,
+            depth: threads.2 as _,
+        };
         self.enc.dispatchThreadgroups_threadsPerThreadgroup(g, t);
         self.dispatches += 1;
         self.auto_flush();
@@ -516,10 +643,16 @@ impl Recorder {
             self.enc.setComputePipelineState(pso);
             for (i, a) in args.iter().enumerate() {
                 match a {
-                    Arg::Buf(b, off) => self.enc.setBuffer_offset_atIndex(Some(&b.raw), (*off * b.elem) as _, i as _),
-                    Arg::Bytes(bytes) => {
-                        self.enc.setBytes_length_atIndex(NonNull::new(bytes.as_ptr() as *mut c_void).unwrap(), bytes.len() as _, i as _)
-                    }
+                    Arg::Buf(b, off) => self.enc.setBuffer_offset_atIndex(
+                        Some(&b.raw),
+                        (*off * b.elem) as _,
+                        i as _,
+                    ),
+                    Arg::Bytes(bytes) => self.enc.setBytes_length_atIndex(
+                        NonNull::new(bytes.as_ptr() as *mut c_void).unwrap(),
+                        bytes.len() as _,
+                        i as _,
+                    ),
                 }
             }
         }
@@ -527,7 +660,10 @@ impl Recorder {
 
     /// Dynamic threadgroup memory for the next dispatch (`[[threadgroup(index)]]`).
     pub fn threadgroup_memory(&mut self, bytes: usize, index: usize) {
-        unsafe { self.enc.setThreadgroupMemoryLength_atIndex(bytes.div_ceil(16) * 16, index) };
+        unsafe {
+            self.enc
+                .setThreadgroupMemoryLength_atIndex(bytes.div_ceil(16) * 16, index)
+        };
     }
 
     /// End encoding and commit; returns the submitted command buffers (call `wait`).
@@ -541,7 +677,10 @@ impl Recorder {
 
     /// End encoding and drop the recording without running it (nothing was flushed yet).
     pub fn discard(self) {
-        assert!(self.sent.is_empty(), "discard after a flush: part of the recording already ran");
+        assert!(
+            self.sent.is_empty(),
+            "discard after a flush: part of the recording already ran"
+        );
         self.enc.endEncoding();
     }
 }

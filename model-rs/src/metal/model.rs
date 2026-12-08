@@ -19,7 +19,9 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use bytemuck::{Pod, Zeroable};
 
-use super::transformer::{ACT_LEAKY, ACT_RELU, GemmCall, GemmParams, Kernels, PARTIAL_MAX, Scratch, Transformer};
+use super::transformer::{
+    ACT_LEAKY, ACT_RELU, GemmCall, GemmParams, Kernels, PARTIAL_MAX, Scratch, Transformer,
+};
 use super::weights::{Conv, Decoder, FcBlock, Lin, Loader, Rig, rig, token_const};
 use super::{Arg, Buf, Gpu, Pipeline, Precision, Recorder};
 use crate::config::{self, FinalRootMode, Kind, ModelSpec, get_spec};
@@ -70,7 +72,6 @@ pub struct Dims {
     pub len_w: i32,
     pub forced: i32,
 }
-
 
 /// Every intermediate of one generation, sized for `max_batch`.
 pub struct Bufs {
@@ -234,7 +235,6 @@ struct RetargetParams {
     copy_pos: i32,
 }
 
-
 pub struct MetalModel {
     pub gpu: Gpu,
     pub k: Kernels,
@@ -294,7 +294,12 @@ impl MetalModel {
     /// `precision`: a [`config::Precision`] or its name: "float32", "float16", "bfloat16", or
     /// "int8" (FP32 activations with INT8 transformer projections, as
     /// `motionbricks_mlx.MotionBricks.quantize(8)`).
-    pub fn from_checkpoints_with<P>(name: &str, dir: impl AsRef<Path>, max_batch: usize, precision: P) -> Result<Self>
+    pub fn from_checkpoints_with<P>(
+        name: &str,
+        dir: impl AsRef<Path>,
+        max_batch: usize,
+        precision: P,
+    ) -> Result<Self>
     where
         P: TryInto<config::Precision>,
         P::Error: Into<anyhow::Error>,
@@ -316,20 +321,35 @@ impl MetalModel {
         Self::from_loaded(get_spec(&name)?, loaded, max_batch, precision)
     }
 
-    fn from_loaded(spec: ModelSpec, loaded: crate::weights::Loaded, max_batch: usize, precision: config::Precision) -> Result<Self> {
-        ensure!((1..=MAX_BATCH).contains(&max_batch), "max_batch must be in 1..={MAX_BATCH}, got {max_batch}");
+    fn from_loaded(
+        spec: ModelSpec,
+        loaded: crate::weights::Loaded,
+        max_batch: usize,
+        precision: config::Precision,
+    ) -> Result<Self> {
+        ensure!(
+            (1..=MAX_BATCH).contains(&max_batch),
+            "max_batch must be in 1..={MAX_BATCH}, got {max_batch}"
+        );
         let prec = Precision::from(precision);
         let int8 = precision.is_quantized();
         let rep = MotionRepresentation::new(spec.num_joints, &loaded.mean, &loaded.std)?;
         let gpu = Gpu::with_precision(prec)?;
         // Split-K partials are sized after the warm-up, from the launches the model makes.
         let k = Kernels::with_partial_len(&gpu, 0)?;
-        let l = Loader { gpu: &gpu, t: &loaded.tensors };
+        let l = Loader {
+            gpu: &gpu,
+            t: &loaded.tensors,
+        };
         let pd = 1 + spec.local_poses_dim() as usize;
         let ld = rep.local.dim as usize;
         let gd = rep.global.dim as usize;
         let vq = spec.vq;
-        let (heads, codes, cw) = (vq.num_heads as usize, vq.codes_per_head as usize, (vq.code_dim / vq.num_heads) as usize);
+        let (heads, codes, cw) = (
+            vq.num_heads as usize,
+            vq.codes_per_head as usize,
+            (vq.code_dim / vq.num_heads) as usize,
+        );
         let token_const = token_const(&l, prec, heads, codes, cw)?;
         let rig = rig(&gpu, &spec)?;
         let [g, lr, lp, lb] = rep.stats_f32()?;
@@ -353,15 +373,36 @@ impl MetalModel {
             root_pos: l.pos_table("root.position_emb.embed", 16)?,
             logit_head: l.lin("root.proj_num_token_output_logit")?,
             middle_emb: l.buf("root.middle_token_emb.weight")?,
-            shared: Transformer::load(&gpu, &loaded.tensors, "root.shared_transformer_model", sp.n_layers_shared, sp.n_head as usize, int8)?,
-            root_token: Transformer::load(&gpu, &loaded.tensors, "root.root_token_transformer_model", sp.n_layers_root_token, sp.n_head as usize, int8)?,
+            shared: Transformer::load(
+                &gpu,
+                &loaded.tensors,
+                "root.shared_transformer_model",
+                sp.n_layers_shared,
+                sp.n_head as usize,
+                int8,
+            )?,
+            root_token: Transformer::load(
+                &gpu,
+                &loaded.tensors,
+                "root.root_token_transformer_model",
+                sp.n_layers_root_token,
+                sp.n_head as usize,
+                int8,
+            )?,
             root_dec: l.decoder("root.conv_output")?,
             p_root: l.lin("pose.proj_local_root_values")?,
             p_local_pose: l.lin("pose.proj_local_pose")?,
             len_emb: l.buf("pose.proj_num_valid_positions.weight")?,
             p_input: l.lin("pose.proj_input.0")?,
             pose_pos: l.pos_table("pose.position_emb.embed", 16)?,
-            pose_tf: Transformer::load(&gpu, &loaded.tensors, "pose.transformer_model", pp.n_layers, pp.n_head as usize, int8)?,
+            pose_tf: Transformer::load(
+                &gpu,
+                &loaded.tensors,
+                "pose.transformer_model",
+                pp.n_layers,
+                pp.n_head as usize,
+                int8,
+            )?,
             p_logits: l.lin("pose.proj_pose_output_logit")?,
             token_const: gpu.upload_t(&token_const),
             codebook: l.buf("vqvae.quantizer.vq.codebook.embed")?,
@@ -369,7 +410,17 @@ impl MetalModel {
             rig,
             stats,
             body_stats,
-            b: Self::alloc(&gpu, max_batch, pd, ld, gd, heads, codes, cw, spec.kind == Kind::Soma),
+            b: Self::alloc(
+                &gpu,
+                max_batch,
+                pd,
+                ld,
+                gd,
+                heads,
+                codes,
+                cw,
+                spec.kind == Kind::Soma,
+            ),
             glue: Glue::new(&gpu)?,
             inputs,
             k,
@@ -382,7 +433,12 @@ impl MetalModel {
             gd,
             gpu,
         };
-        model.validate().with_context(|| format!("{} checkpoint does not match the Metal runtime's layout", model.spec.name))?;
+        model.validate().with_context(|| {
+            format!(
+                "{} checkpoint does not match the Metal runtime's layout",
+                model.spec.name
+            )
+        })?;
         model.warm_up()?;
         Ok(model)
     }
@@ -392,11 +448,20 @@ impl MetalModel {
     /// writing out of bounds on the GPU.
     fn validate(&self) -> Result<()> {
         let lin = |name: &str, l: &Lin, n: usize, k: usize| -> Result<()> {
-            ensure!(l.n == n && l.k == k, "{name}: {}x{} weight, expected {n}x{k}", l.n, l.k);
+            ensure!(
+                l.n == n && l.k == k,
+                "{name}: {}x{} weight, expected {n}x{k}",
+                l.n,
+                l.k
+            );
             Ok(())
         };
         let len = |name: &str, b: &Buf, want: usize| -> Result<()> {
-            ensure!(b.len() == want, "{name}: {} values, expected {want}", b.len());
+            ensure!(
+                b.len() == want,
+                "{name}: {} values, expected {want}",
+                b.len()
+            );
             Ok(())
         };
         let at_least = |name: &str, b: &Buf, want: usize| -> Result<()> {
@@ -405,47 +470,116 @@ impl MetalModel {
         };
         let (pd, ld, gd) = (self.pd, self.ld, self.gd);
         let vq = self.spec.vq;
-        let (heads, codes, cw) = (vq.num_heads as usize, vq.codes_per_head as usize, (vq.code_dim / vq.num_heads) as usize);
+        let (heads, codes, cw) = (
+            vq.num_heads as usize,
+            vq.codes_per_head as usize,
+            (vq.code_dim / vq.num_heads) as usize,
+        );
         let choices = config::NUM_TOKEN_CHOICES as usize;
-        ensure!(ld > 4 && gd == ld + 1, "layouts: local {ld}, global {gd} (expected global = local + 1)");
+        ensure!(
+            ld > 4 && gd == ld + 1,
+            "layouts: local {ld}, global {gd} (expected global = local + 1)"
+        );
         // Root network: inputs -> x0 (B*8, 384), FC blocks -> (B*8, 512).
         lin("root.proj_local_pose", &self.proj_local_pose, X0[0], pd)?;
-        lin("root.proj_local_root_value", &self.proj_local_root, X0[1], 4)?;
-        lin("root.proj_global_root_value", &self.proj_global_root, X0[2], 5)?;
+        lin(
+            "root.proj_local_root_value",
+            &self.proj_local_root,
+            X0[1],
+            4,
+        )?;
+        lin(
+            "root.proj_global_root_value",
+            &self.proj_global_root,
+            X0[2],
+            5,
+        )?;
         len("root.no_local_pose_emb", &self.no_local_pose, X0[0])?;
         len("root.no_local_root_emb", &self.no_local_root, X0[1])?;
         len("root.no_global_root_emb", &self.no_global_root, X0[2])?;
         len("root.conv_no_frame_emb", &self.no_frame, E)?;
-        for (name, f) in [("root.proj_start_input", &self.fc_start), ("root.proj_end_input", &self.fc_end)] {
+        for (name, f) in [
+            ("root.proj_start_input", &self.fc_start),
+            ("root.proj_end_input", &self.fc_end),
+        ] {
             let [a, b] = [&f.layers[0], &f.layers[1]];
-            ensure!(a.k == X0_W && b.k == a.n && f.proj.k == b.n, "{name}: layer shapes do not chain from {X0_W}");
-            ensure!(a.n <= E && b.n <= E && f.proj.n == E, "{name}: layers wider than {E} or projection not {E}");
+            ensure!(
+                a.k == X0_W && b.k == a.n && f.proj.k == b.n,
+                "{name}: layer shapes do not chain from {X0_W}"
+            );
+            ensure!(
+                a.n <= E && b.n <= E && f.proj.n == E,
+                "{name}: layers wider than {E} or projection not {E}"
+            );
         }
         at_least("root.input_position_emb.weight", &self.input_pos, 8 * E)?;
-        at_least("root.proj_input_num_tokens.weight", &self.query_emb, (config::MASKED_NUM_TOKENS - config::MIN_TOKENS + 1) as usize * E)?;
+        at_least(
+            "root.proj_input_num_tokens.weight",
+            &self.query_emb,
+            (config::MASKED_NUM_TOKENS - config::MIN_TOKENS + 1) as usize * E,
+        )?;
         len("root.position_emb.embed", &self.root_pos, 16 * E)?;
         lin("root.proj_num_token_output_logit", &self.logit_head, 12, E)?;
-        at_least("root.middle_token_emb.weight", &self.middle_emb, choices * E)?;
+        at_least(
+            "root.middle_token_emb.weight",
+            &self.middle_emb,
+            choices * E,
+        )?;
         // Transformers: scratch holds TF_LEN tokens of width TF_D and FFN TF_FFN; attention kernels.
-        for (name, t, d, l) in [("root.shared_transformer_model", &self.shared, E, 9), ("root.root_token_transformer_model", &self.root_token, E, 25), ("pose.transformer_model", &self.pose_tf, POSE_E, 16)] {
-            ensure!(t.d == d && t.ffn <= TF_FFN && l <= TF_LEN, "{name}: width {} / FFN {} (expected width {d}, FFN <= {TF_FFN})", t.d, t.ffn);
-            ensure!(Kernels::attention_supported(l, t.d / t.heads), "{name}: no attention kernel for {l} tokens of head dim {}", t.d / t.heads);
+        for (name, t, d, l) in [
+            ("root.shared_transformer_model", &self.shared, E, 9),
+            ("root.root_token_transformer_model", &self.root_token, E, 25),
+            ("pose.transformer_model", &self.pose_tf, POSE_E, 16),
+        ] {
+            ensure!(
+                t.d == d && t.ffn <= TF_FFN && l <= TF_LEN,
+                "{name}: width {} / FFN {} (expected width {d}, FFN <= {TF_FFN})",
+                t.d,
+                t.ffn
+            );
+            ensure!(
+                Kernels::attention_supported(l, t.d / t.heads),
+                "{name}: no attention kernel for {l} tokens of head dim {}",
+                t.d / t.heads
+            );
         }
         self.root_dec.check("root.conv_output", E, 5, E, 5, DEC_W)?;
         // Pose network.
         lin("pose.proj_local_root_values", &self.p_root, 256, 16)?;
         lin("pose.proj_local_pose", &self.p_local_pose, POSE_FRAME, pd)?;
         len("pose token embedding", &self.token_const, 4 * POSE_FRAME)?;
-        at_least("pose.proj_num_valid_positions.weight", &self.len_emb, choices * LEN_W)?;
-        lin("pose.proj_input.0", &self.p_input, POSE_E, 4 * POSE_FRAME + 256 + LEN_W)?;
+        at_least(
+            "pose.proj_num_valid_positions.weight",
+            &self.len_emb,
+            choices * LEN_W,
+        )?;
+        lin(
+            "pose.proj_input.0",
+            &self.p_input,
+            POSE_E,
+            4 * POSE_FRAME + 256 + LEN_W,
+        )?;
         len("pose.position_emb.embed", &self.pose_pos, 16 * POSE_E)?;
-        lin("pose.proj_pose_output_logit", &self.p_logits, heads * codes, POSE_E)?;
-        len("vqvae.quantizer.vq.codebook.embed", &self.codebook, heads * codes * cw)?;
-        self.vq_dec.check("vqvae.decoder", heads * cw, pd, 2, ld, DEC_W)?;
+        lin(
+            "pose.proj_pose_output_logit",
+            &self.p_logits,
+            heads * codes,
+            POSE_E,
+        )?;
+        len(
+            "vqvae.quantizer.vq.codebook.embed",
+            &self.codebook,
+            heads * codes * cw,
+        )?;
+        self.vq_dec
+            .check("vqvae.decoder", heads * cw, pd, 2, ld, DEC_W)?;
         // Statistics (prep / root_to_pose / finish_root / body_out).
         len("statistics", &self.stats, 18 + 2 * pd)?;
         len("body statistics", &self.body_stats, 2 * (ld - 4))?;
-        ensure!(self.b.tf.fits(self.max_batch * TF_LEN, TF_D, TF_FFN), "transformer scratch too small");
+        ensure!(
+            self.b.tf.fits(self.max_batch * TF_LEN, TF_D, TF_FFN),
+            "transformer scratch too small"
+        );
         Ok(())
     }
 
@@ -463,13 +597,28 @@ impl MetalModel {
         }
         let log = self.k.log.borrow_mut().take().unwrap_or_default();
         self.k.end_warm_up().context("compiling GEMM pipelines")?;
-        let max_mn = log.iter().map(|(p, _)| p.m as usize * p.n as usize).max().unwrap_or(0);
-        self.k.set_partial_len(PARTIAL_MAX.min(self.k.max_splits() * max_mn));
+        let max_mn = log
+            .iter()
+            .map(|(p, _)| p.m as usize * p.n as usize)
+            .max()
+            .unwrap_or(0);
+        self.k
+            .set_partial_len(PARTIAL_MAX.min(self.k.max_splits() * max_mn));
         Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn alloc(gpu: &Gpu, b: usize, pd: usize, ld: usize, gd: usize, heads: usize, codes: usize, cw: usize, soma: bool) -> Bufs {
+    fn alloc(
+        gpu: &Gpu,
+        b: usize,
+        pd: usize,
+        ld: usize,
+        gd: usize,
+        heads: usize,
+        codes: usize,
+        cw: usize,
+        soma: bool,
+    ) -> Bufs {
         let f = |n: usize| gpu.buffer(n); // float32 (inputs, masks, rig, outputs)
         let i = |n: usize| gpu.buffer_i32(n); // int32 (durations, tokens)
         let t = |n: usize| gpu.buffer_t(n); // network element type
@@ -540,7 +689,11 @@ impl MetalModel {
     /// with their buffers and shapes.
     fn input_layout(spec: &ModelSpec) -> Result<Vec<Input>> {
         let frames = config::CONTEXT_AND_TARGET;
-        ensure!(spec.input_names().len() <= MAX_INPUTS, "{} inputs", spec.input_names().len());
+        ensure!(
+            spec.input_names().len() <= MAX_INPUTS,
+            "{} inputs",
+            spec.input_names().len()
+        );
         spec.input_names()
             .iter()
             .map(|&name| {
@@ -556,7 +709,13 @@ impl MetalModel {
                     "allowed_pred_num_tokens" => (Slot::Allowed, [config::NUM_TOKEN_CHOICES, 0], 1),
                     other => bail!("the Metal runtime has no buffer for input {other}"),
                 };
-                Ok(Input { name, slot, mask: config::is_mask_input(name), row, row_dims })
+                Ok(Input {
+                    name,
+                    slot,
+                    mask: config::is_mask_input(name),
+                    row,
+                    row_dims,
+                })
             })
             .collect()
     }
@@ -564,7 +723,11 @@ impl MetalModel {
     /// Kernel dimensions of a generation of `b` requests (1..=max_batch; panics otherwise, since
     /// the buffers hold `max_batch` requests).
     pub fn dims(&self, b: usize, forced: bool) -> Dims {
-        assert!((1..=self.max_batch).contains(&b), "batch {b} outside 1..={}", self.max_batch);
+        assert!(
+            (1..=self.max_batch).contains(&b),
+            "batch {b} outside 1..={}",
+            self.max_batch
+        );
         let vq = self.spec.vq;
         Dims {
             b: b as i32,
@@ -592,24 +755,68 @@ impl MetalModel {
         let (b, n) = (&self.b, d.b as usize);
         let lp = match self.spec.kind {
             Kind::UnitreeG1 => {
-                let args = [Arg::Buf(&b.ctx, 0), Arg::Buf(&b.tgt, 0), Arg::Buf(&self.rig.f, 0), Arg::Buf(&self.rig.i, 0), Arg::Buf(&b.gr_in, 0), Arg::Buf(&b.lp_in, 0), Arg::Bytes(bytemuck::bytes_of(d)), Arg::Buf(&b.g1_roots, 0)];
-                rec.dispatch(&self.glue.g1_preprocess, &args, ((n * 8).div_ceil(32), 1, 1), (32, 1, 1));
-                let args = [Arg::Buf(&b.g1_roots, 0), Arg::Buf(&b.lr_in, 0), Arg::Bytes(bytemuck::bytes_of(d))];
-                rec.dispatch(&self.glue.g1_preprocess_lr, &args, ((n * 8).div_ceil(32), 1, 1), (32, 1, 1));
+                let args = [
+                    Arg::Buf(&b.ctx, 0),
+                    Arg::Buf(&b.tgt, 0),
+                    Arg::Buf(&self.rig.f, 0),
+                    Arg::Buf(&self.rig.i, 0),
+                    Arg::Buf(&b.gr_in, 0),
+                    Arg::Buf(&b.lp_in, 0),
+                    Arg::Bytes(bytemuck::bytes_of(d)),
+                    Arg::Buf(&b.g1_roots, 0),
+                ];
+                rec.dispatch(
+                    &self.glue.g1_preprocess,
+                    &args,
+                    ((n * 8).div_ceil(32), 1, 1),
+                    (32, 1, 1),
+                );
+                let args = [
+                    Arg::Buf(&b.g1_roots, 0),
+                    Arg::Buf(&b.lr_in, 0),
+                    Arg::Bytes(bytemuck::bytes_of(d)),
+                ];
+                rec.dispatch(
+                    &self.glue.g1_preprocess_lr,
+                    &args,
+                    ((n * 8).div_ceil(32), 1, 1),
+                    (32, 1, 1),
+                );
                 &b.lp_in
             }
             Kind::Soma => {
                 let j = self.spec.num_joints;
-                let p = RetargetParams { rows: (n * 8) as i32, ld: (self.pd - 1) as i32, col0: (j - 1) * 3, joints: j, copy_pos: 1 };
-                let args = [Arg::Buf(&b.lp_in, 0), Arg::Buf(&self.rig.soma_capture, 0), Arg::Buf(&self.rig.soma_standard, 0), Arg::Bytes(bytemuck::bytes_of(&p)), Arg::Buf(&b.lp_rt, 0)];
+                let p = RetargetParams {
+                    rows: (n * 8) as i32,
+                    ld: (self.pd - 1) as i32,
+                    col0: (j - 1) * 3,
+                    joints: j,
+                    copy_pos: 1,
+                };
+                let args = [
+                    Arg::Buf(&b.lp_in, 0),
+                    Arg::Buf(&self.rig.soma_capture, 0),
+                    Arg::Buf(&self.rig.soma_standard, 0),
+                    Arg::Bytes(bytemuck::bytes_of(&p)),
+                    Arg::Buf(&b.lp_rt, 0),
+                ];
                 self.launch(rec, &self.glue.soma_retarget, &args, n * 8 * j as usize);
                 &b.lp_rt
             }
         };
         let args = [
-            Arg::Buf(&b.gr_in, 0), Arg::Buf(&b.lr_in, 0), Arg::Buf(lp, 0), Arg::Buf(&self.stats, 0), Arg::Buf(&b.gn, 0),
-            Arg::Buf(&b.ln, 0), Arg::Buf(&b.pn, 0), Arg::Buf(&b.info, 0), Arg::Bytes(bytemuck::bytes_of(d)), Arg::Buf(&b.gn_t, 0),
-            Arg::Buf(&b.ln_t, 0), Arg::Buf(&b.pn_t, 0),
+            Arg::Buf(&b.gr_in, 0),
+            Arg::Buf(&b.lr_in, 0),
+            Arg::Buf(lp, 0),
+            Arg::Buf(&self.stats, 0),
+            Arg::Buf(&b.gn, 0),
+            Arg::Buf(&b.ln, 0),
+            Arg::Buf(&b.pn, 0),
+            Arg::Buf(&b.info, 0),
+            Arg::Bytes(bytemuck::bytes_of(d)),
+            Arg::Buf(&b.gn_t, 0),
+            Arg::Buf(&b.ln_t, 0),
+            Arg::Buf(&b.pn_t, 0),
         ];
         self.launch(rec, &self.glue.prep, &args, n * 8);
     }
@@ -618,16 +825,43 @@ impl MetalModel {
         let b = &self.b;
         let mut p = GemmParams::new(rows, f.layers[0].n, f.layers[0].k);
         p.act = ACT_LEAKY;
-        self.k.run(rec, &GemmCall::new(x, &f.layers[0].w, &f.layers[0].b, &b.fa, p));
+        self.k.run(
+            rec,
+            &GemmCall::new(x, &f.layers[0].w, &f.layers[0].b, &b.fa, p),
+        );
         let mut p = GemmParams::new(rows, f.layers[1].n, f.layers[1].k);
         p.act = ACT_LEAKY;
-        self.k.run(rec, &GemmCall::new(&b.fa, &f.layers[1].w, &f.layers[1].b, &b.fb, p));
-        self.k.run(rec, &GemmCall::new(&b.fb, &f.proj.w, &f.proj.b, out, GemmParams::new(rows, f.proj.n, f.proj.k)));
+        self.k.run(
+            rec,
+            &GemmCall::new(&b.fa, &f.layers[1].w, &f.layers[1].b, &b.fb, p),
+        );
+        self.k.run(
+            rec,
+            &GemmCall::new(
+                &b.fb,
+                &f.proj.w,
+                &f.proj.b,
+                out,
+                GemmParams::new(rows, f.proj.n, f.proj.k),
+            ),
+        );
     }
 
     /// Blend GEMM into a column block of `y` (`v * has + missing * (1 - has)`).
     #[allow(clippy::too_many_arguments)]
-    fn blend_linear(&self, rec: &mut Recorder, l: &Lin, x: &Buf, rows: usize, y: &Buf, col: usize, ldy: usize, has: &Buf, missing: &Buf, modulo: usize) {
+    fn blend_linear(
+        &self,
+        rec: &mut Recorder,
+        l: &Lin,
+        x: &Buf,
+        rows: usize,
+        y: &Buf,
+        col: usize,
+        ldy: usize,
+        has: &Buf,
+        missing: &Buf,
+        modulo: usize,
+    ) {
         let mut p = GemmParams::new(rows, l.n, l.k);
         p.ldy = ldy as i32;
         p.blend = 1;
@@ -641,7 +875,16 @@ impl MetalModel {
 
     /// Conv1d over `n_batch` sequences of `t` frames (at the output resolution).
     #[allow(clippy::too_many_arguments)]
-    fn conv(&self, rec: &mut Recorder, c: &Conv, x: &Buf, t: usize, n_batch: usize, y: &Buf, o: ConvOpts) {
+    fn conv(
+        &self,
+        rec: &mut Recorder,
+        c: &Conv,
+        x: &Buf,
+        t: usize,
+        n_batch: usize,
+        y: &Buf,
+        o: ConvOpts,
+    ) {
         let rows = n_batch * t;
         let mut p = GemmParams::new(rows, c.n, c.taps * c.cin);
         p.lda = c.cin as i32;
@@ -669,10 +912,33 @@ impl MetalModel {
 
     /// `DoubleCondDecoder` (layers.py) for `n` sequences: x (n*16, cin) -> out (n*64, cout).
     #[allow(clippy::too_many_arguments)]
-    fn decoder(&self, rec: &mut Recorder, dec: &Decoder, n: usize, x: &Buf, ext: &Buf, ext_dim: usize, tgt: &Buf, has_tgt: &Buf, out: &Buf) {
+    fn decoder(
+        &self,
+        rec: &mut Recorder,
+        dec: &Decoder,
+        n: usize,
+        x: &Buf,
+        ext: &Buf,
+        ext_dim: usize,
+        tgt: &Buf,
+        has_tgt: &Buf,
+        out: &Buf,
+    ) {
         let b = &self.b;
         let masks = [&b.m16, &b.m32, &b.m64];
-        self.conv(rec, &dec.conv0, x, 16, n, &b.h, ConvOpts { amask: Some(&b.m16), act: ACT_RELU, ..Default::default() });
+        self.conv(
+            rec,
+            &dec.conv0,
+            x,
+            16,
+            n,
+            &b.h,
+            ConvOpts {
+                amask: Some(&b.m16),
+                act: ACT_RELU,
+                ..Default::default()
+            },
+        );
         for (i, lvl) in dec.levels.iter().enumerate() {
             let fpp = 4 >> i;
             let p_len = 16 << i;
@@ -695,13 +961,75 @@ impl MetalModel {
             self.k.run(rec, &g);
             let m = masks[i];
             for (c1, c2) in &lvl.res {
-                self.conv(rec, c1, &b.h2, p_len, n, &b.t1, ConvOpts { amask: Some(m), a_relu: true, ..Default::default() });
-                self.conv(rec, c2, &b.t1, p_len, n, &b.h2, ConvOpts { amask: Some(m), a_relu: true, ymask: Some(m), res: Some(&b.h2), ..Default::default() });
+                self.conv(
+                    rec,
+                    c1,
+                    &b.h2,
+                    p_len,
+                    n,
+                    &b.t1,
+                    ConvOpts {
+                        amask: Some(m),
+                        a_relu: true,
+                        ..Default::default()
+                    },
+                );
+                self.conv(
+                    rec,
+                    c2,
+                    &b.t1,
+                    p_len,
+                    n,
+                    &b.h2,
+                    ConvOpts {
+                        amask: Some(m),
+                        a_relu: true,
+                        ymask: Some(m),
+                        res: Some(&b.h2),
+                        ..Default::default()
+                    },
+                );
             }
-            self.conv(rec, &lvl.up, &b.h2, p_len * 2, n, &b.h, ConvOpts { amask: Some(masks[i + 1]), up: true, ..Default::default() });
+            self.conv(
+                rec,
+                &lvl.up,
+                &b.h2,
+                p_len * 2,
+                n,
+                &b.h,
+                ConvOpts {
+                    amask: Some(masks[i + 1]),
+                    up: true,
+                    ..Default::default()
+                },
+            );
         }
-        self.conv(rec, &dec.post, &b.h, 64, n, &b.h2, ConvOpts { amask: Some(&b.m64), act: ACT_RELU, ymask: Some(&b.m64), ..Default::default() });
-        self.conv(rec, &dec.out, &b.h2, 64, n, out, ConvOpts { ymask: Some(&b.m64), ..Default::default() });
+        self.conv(
+            rec,
+            &dec.post,
+            &b.h,
+            64,
+            n,
+            &b.h2,
+            ConvOpts {
+                amask: Some(&b.m64),
+                act: ACT_RELU,
+                ymask: Some(&b.m64),
+                ..Default::default()
+            },
+        );
+        self.conv(
+            rec,
+            &dec.out,
+            &b.h2,
+            64,
+            n,
+            out,
+            ConvOpts {
+                ymask: Some(&b.m64),
+                ..Default::default()
+            },
+        );
     }
 
     /// Root network from gn/ln/pn + masks: durations (nt, token masks, logits) and the root path pr.
@@ -714,25 +1042,96 @@ impl MetalModel {
     pub fn encode_root_a(&self, rec: &mut Recorder, d: &Dims) {
         let (b, n) = (&self.b, d.b as usize);
         let rows = n * 8;
-        self.blend_linear(rec, &self.proj_local_pose, &b.pn_t, rows, &b.x0, 0, X0_W, &b.hp, &self.no_local_pose, 1);
-        self.blend_linear(rec, &self.proj_local_root, &b.ln_t, rows, &b.x0, X0[0], X0_W, &b.hl, &self.no_local_root, 1);
-        self.blend_linear(rec, &self.proj_global_root, &b.gn_t, rows, &b.x0, X0[0] + X0[1], X0_W, &b.hg, &self.no_global_root, 1);
+        self.blend_linear(
+            rec,
+            &self.proj_local_pose,
+            &b.pn_t,
+            rows,
+            &b.x0,
+            0,
+            X0_W,
+            &b.hp,
+            &self.no_local_pose,
+            1,
+        );
+        self.blend_linear(
+            rec,
+            &self.proj_local_root,
+            &b.ln_t,
+            rows,
+            &b.x0,
+            X0[0],
+            X0_W,
+            &b.hl,
+            &self.no_local_root,
+            1,
+        );
+        self.blend_linear(
+            rec,
+            &self.proj_global_root,
+            &b.gn_t,
+            rows,
+            &b.x0,
+            X0[0] + X0[1],
+            X0_W,
+            &b.hg,
+            &self.no_global_root,
+            1,
+        );
         self.fcblock(rec, &self.fc_start, &b.x0, rows, &b.s);
         self.fcblock(rec, &self.fc_end, &b.x0, rows, &b.e);
-        let args = [Arg::Buf(&b.s, 0), Arg::Buf(&b.e, 0), Arg::Buf(&self.input_pos, 0), Arg::Buf(&self.query_emb, 0), Arg::Buf(&b.nt_in, 0), Arg::Buf(&b.x1, 0), Arg::Buf(&b.fe, 0), Arg::Bytes(bytemuck::bytes_of(d))];
+        let args = [
+            Arg::Buf(&b.s, 0),
+            Arg::Buf(&b.e, 0),
+            Arg::Buf(&self.input_pos, 0),
+            Arg::Buf(&self.query_emb, 0),
+            Arg::Buf(&b.nt_in, 0),
+            Arg::Buf(&b.x1, 0),
+            Arg::Buf(&b.fe, 0),
+            Arg::Bytes(bytemuck::bytes_of(d)),
+        ];
         self.launch(rec, &self.glue.root_assemble, &args, n * 9 * E);
         self.shared.encode(&self.k, rec, &b.x1, None, n, 9, &b.tf);
-        self.k.run(rec, &GemmCall::new(&b.x1, &self.logit_head.w, &self.logit_head.b, &b.log1, GemmParams::new(n * 9, 12, E)));
+        self.k.run(
+            rec,
+            &GemmCall::new(
+                &b.x1,
+                &self.logit_head.w,
+                &self.logit_head.b,
+                &b.log1,
+                GemmParams::new(n * 9, 12, E),
+            ),
+        );
         let args = [
-            Arg::Buf(&b.log1, 0), Arg::Buf(&b.allowed, 0), Arg::Buf(&b.nt_in, 0), Arg::Buf(&b.fe, 0), Arg::Buf(&self.middle_emb, 0),
-            Arg::Buf(&self.root_pos, 0), Arg::Buf(&b.x2, 0), Arg::Buf(&b.pad2, 0), Arg::Buf(&b.nt, 0), Arg::Buf(&b.m16, 0),
-            Arg::Buf(&b.logits, 0), Arg::Bytes(bytemuck::bytes_of(d)), Arg::Buf(&b.m32, 0), Arg::Buf(&b.m64, 0), Arg::Buf(&b.ppad, 0),
+            Arg::Buf(&b.log1, 0),
+            Arg::Buf(&b.allowed, 0),
+            Arg::Buf(&b.nt_in, 0),
+            Arg::Buf(&b.fe, 0),
+            Arg::Buf(&self.middle_emb, 0),
+            Arg::Buf(&self.root_pos, 0),
+            Arg::Buf(&b.x2, 0),
+            Arg::Buf(&b.pad2, 0),
+            Arg::Buf(&b.nt, 0),
+            Arg::Buf(&b.m16, 0),
+            Arg::Buf(&b.logits, 0),
+            Arg::Bytes(bytemuck::bytes_of(d)),
+            Arg::Buf(&b.m32, 0),
+            Arg::Buf(&b.m64, 0),
+            Arg::Buf(&b.ppad, 0),
             Arg::Buf(&self.input_pos, 0),
         ];
         self.launch(rec, &self.glue.root_second_input, &args, n * 25 * E);
         let args = [
-            Arg::Buf(&b.fe, 0), Arg::Buf(&b.gn, 0), Arg::Buf(&b.hg, 0), Arg::Buf(&b.hl, 0), Arg::Buf(&b.hp, 0),
-            Arg::Buf(&self.no_frame, 0), Arg::Buf(&b.nt, 0), Arg::Buf(&b.dframe, 0), Arg::Buf(&b.droot, 0), Arg::Buf(&b.dhas, 0),
+            Arg::Buf(&b.fe, 0),
+            Arg::Buf(&b.gn, 0),
+            Arg::Buf(&b.hg, 0),
+            Arg::Buf(&b.hl, 0),
+            Arg::Buf(&b.hp, 0),
+            Arg::Buf(&self.no_frame, 0),
+            Arg::Buf(&b.nt, 0),
+            Arg::Buf(&b.dframe, 0),
+            Arg::Buf(&b.droot, 0),
+            Arg::Buf(&b.dhas, 0),
             Arg::Bytes(bytemuck::bytes_of(d)),
         ];
         self.launch(rec, &self.glue.root_dense_cond, &args, n * 64 * E);
@@ -741,20 +1140,47 @@ impl MetalModel {
     /// Second half of the root network: root-token transformer and the root path decoder.
     pub fn encode_root_b(&self, rec: &mut Recorder, d: &Dims) {
         let (b, n) = (&self.b, d.b as usize);
-        self.root_token.encode(&self.k, rec, &b.x2, Some(&b.pad2), n, 25, &b.tf);
+        self.root_token
+            .encode(&self.k, rec, &b.x2, Some(&b.pad2), n, 25, &b.tf);
         let (p, w) = ([n as i32, 25, 16, 9], E as i32);
-        let args = [Arg::Buf(&b.x2, 0), Arg::Buf(&b.dec_in, 0), Arg::Bytes(bytemuck::bytes_of(&p)), Arg::Bytes(bytemuck::bytes_of(&w))];
+        let args = [
+            Arg::Buf(&b.x2, 0),
+            Arg::Buf(&b.dec_in, 0),
+            Arg::Bytes(bytemuck::bytes_of(&p)),
+            Arg::Bytes(bytemuck::bytes_of(&w)),
+        ];
         self.launch(rec, &self.glue.copy_rows, &args, n * 16 * E);
-        self.decoder(rec, &self.root_dec, n, &b.dec_in, &b.dframe, E, &b.droot, &b.dhas, &b.pr);
+        self.decoder(
+            rec,
+            &self.root_dec,
+            n,
+            &b.dec_in,
+            &b.dframe,
+            E,
+            &b.droot,
+            &b.dhas,
+            &b.pr,
+        );
     }
 
     /// Root path -> pose conditions (global_root_to_local, last-frame patch, dense pose conditions).
     pub fn encode_root_to_pose(&self, rec: &mut Recorder, d: &Dims) {
         let (b, n) = (&self.b, d.b as usize);
         let args = [
-            Arg::Buf(&b.pr, 0), Arg::Buf(&b.nt, 0), Arg::Buf(&self.stats, 0), Arg::Buf(&b.ln, 0), Arg::Buf(&b.hl, 0),
-            Arg::Buf(&b.pn, 0), Arg::Buf(&b.hp, 0), Arg::Buf(&self.len_emb, 0), Arg::Buf(&b.ext, 0), Arg::Buf(&b.rcond, 0),
-            Arg::Buf(&b.pcond, 0), Arg::Buf(&b.hpc, 0), Arg::Buf(&b.le, 0), Arg::Bytes(bytemuck::bytes_of(d)),
+            Arg::Buf(&b.pr, 0),
+            Arg::Buf(&b.nt, 0),
+            Arg::Buf(&self.stats, 0),
+            Arg::Buf(&b.ln, 0),
+            Arg::Buf(&b.hl, 0),
+            Arg::Buf(&b.pn, 0),
+            Arg::Buf(&b.hp, 0),
+            Arg::Buf(&self.len_emb, 0),
+            Arg::Buf(&b.ext, 0),
+            Arg::Buf(&b.rcond, 0),
+            Arg::Buf(&b.pcond, 0),
+            Arg::Buf(&b.hpc, 0),
+            Arg::Buf(&b.le, 0),
+            Arg::Bytes(bytemuck::bytes_of(d)),
         ];
         self.launch(rec, &self.glue.root_to_pose, &args, n * 64);
     }
@@ -762,8 +1188,28 @@ impl MetalModel {
     /// Pose network (single MaskGIT step) from rcond/pcond/hpc/le/ppad: logits, tokens, latents.
     pub fn encode_pose(&self, rec: &mut Recorder, d: &Dims) {
         let (b, n) = (&self.b, d.b as usize);
-        self.k.run(rec, &GemmCall::new(&b.rcond, &self.p_root.w, &self.p_root.b, &b.re, GemmParams::new(n * 16, 256, 16)));
-        self.blend_linear(rec, &self.p_local_pose, &b.pcond, n * 64, &b.pe, 0, POSE_FRAME, &b.hpc, &self.token_const, 4);
+        self.k.run(
+            rec,
+            &GemmCall::new(
+                &b.rcond,
+                &self.p_root.w,
+                &self.p_root.b,
+                &b.re,
+                GemmParams::new(n * 16, 256, 16),
+            ),
+        );
+        self.blend_linear(
+            rec,
+            &self.p_local_pose,
+            &b.pcond,
+            n * 64,
+            &b.pe,
+            0,
+            POSE_FRAME,
+            &b.hpc,
+            &self.token_const,
+            4,
+        );
         let mut p = GemmParams::new(n * 16, POSE_E, POSE_E);
         p.act = ACT_RELU;
         p.lda = (4 * POSE_FRAME) as i32;
@@ -779,40 +1225,109 @@ impl MetalModel {
         g.a3 = Some(&b.le);
         g.res = Some((&self.pose_pos, 0));
         self.k.run(rec, &g);
-        self.pose_tf.encode(&self.k, rec, &b.px, Some(&b.ppad), n, 16, &b.tf);
+        self.pose_tf
+            .encode(&self.k, rec, &b.px, Some(&b.ppad), n, 16, &b.tf);
         let nl = self.p_logits.n;
-        self.k.run(rec, &GemmCall::new(&b.px, &self.p_logits.w, &self.p_logits.b, &b.plog, GemmParams::new(n * 16, nl, POSE_E)));
-        let args = [Arg::Buf(&b.plog, 0), Arg::Buf(&self.codebook, 0), Arg::Buf(&b.tokens, 0), Arg::Buf(&b.lat, 0), Arg::Bytes(bytemuck::bytes_of(d))];
-        self.launch(rec, &self.glue.argmax_dequant, &args, n * 16 * self.spec.vq.num_heads as usize);
+        self.k.run(
+            rec,
+            &GemmCall::new(
+                &b.px,
+                &self.p_logits.w,
+                &self.p_logits.b,
+                &b.plog,
+                GemmParams::new(n * 16, nl, POSE_E),
+            ),
+        );
+        let args = [
+            Arg::Buf(&b.plog, 0),
+            Arg::Buf(&self.codebook, 0),
+            Arg::Buf(&b.tokens, 0),
+            Arg::Buf(&b.lat, 0),
+            Arg::Bytes(bytemuck::bytes_of(d)),
+        ];
+        self.launch(
+            rec,
+            &self.glue.argmax_dequant,
+            &args,
+            n * 16 * self.spec.vq.num_heads as usize,
+        );
     }
 
     /// VQ-VAE decoder from lat/ext/pcond/hpc + token masks -> recon (normalized local features).
     pub fn encode_vq(&self, rec: &mut Recorder, d: &Dims) {
         let (b, n) = (&self.b, d.b as usize);
-        self.decoder(rec, &self.vq_dec, n, &b.lat, &b.ext, 2, &b.pcond, &b.hpc, &b.recon);
+        self.decoder(
+            rec,
+            &self.vq_dec,
+            n,
+            &b.lat,
+            &b.ext,
+            2,
+            &b.pcond,
+            &b.hpc,
+            &b.recon,
+        );
     }
 
     /// recon -> global features (root integration, final root mode, re-anchoring) -> rig outputs.
     pub fn encode_finish(&self, rec: &mut Recorder, d: &Dims) {
         let (b, n) = (&self.b, d.b as usize);
-        let mode: i32 = (self.spec.final_root_mode == FinalRootMode::FromHeightConstraintViolation) as i32;
+        let mode: i32 =
+            (self.spec.final_root_mode == FinalRootMode::FromHeightConstraintViolation) as i32;
         let args = [
-            Arg::Buf(&b.recon, 0), Arg::Buf(&b.pr, 0), Arg::Buf(&self.stats, 0), Arg::Buf(&b.gn, 0), Arg::Buf(&b.hg, 0),
-            Arg::Buf(&b.nt, 0), Arg::Buf(&b.info, 0), Arg::Buf(&b.out, 0), Arg::Bytes(bytemuck::bytes_of(d)), Arg::Bytes(bytemuck::bytes_of(&mode)),
+            Arg::Buf(&b.recon, 0),
+            Arg::Buf(&b.pr, 0),
+            Arg::Buf(&self.stats, 0),
+            Arg::Buf(&b.gn, 0),
+            Arg::Buf(&b.hg, 0),
+            Arg::Buf(&b.nt, 0),
+            Arg::Buf(&b.info, 0),
+            Arg::Buf(&b.out, 0),
+            Arg::Bytes(bytemuck::bytes_of(d)),
+            Arg::Bytes(bytemuck::bytes_of(&mode)),
         ];
-        rec.dispatch(&self.glue.finish_root, &args, (n.div_ceil(32), 1, 1), (32, 1, 1));
-        let args = [Arg::Buf(&b.recon, 0), Arg::Buf(&self.body_stats, 0), Arg::Buf(&b.out, 0), Arg::Bytes(bytemuck::bytes_of(d))];
+        rec.dispatch(
+            &self.glue.finish_root,
+            &args,
+            (n.div_ceil(32), 1, 1),
+            (32, 1, 1),
+        );
+        let args = [
+            Arg::Buf(&b.recon, 0),
+            Arg::Buf(&self.body_stats, 0),
+            Arg::Buf(&b.out, 0),
+            Arg::Bytes(bytemuck::bytes_of(d)),
+        ];
         self.launch(rec, &self.glue.body_out, &args, n * 64 * (self.ld - 4));
         match self.spec.kind {
             Kind::Soma => {
                 // In place on the output rows.
                 let j = self.spec.num_joints;
-                let p = RetargetParams { rows: (n * 64) as i32, ld: self.gd as i32, col0: 5 + (j - 1) * 3, joints: j, copy_pos: 0 };
-                let args = [Arg::Buf(&b.out, 0), Arg::Buf(&self.rig.soma_standard, 0), Arg::Buf(&self.rig.soma_capture, 0), Arg::Bytes(bytemuck::bytes_of(&p)), Arg::Buf(&b.out, 0)];
+                let p = RetargetParams {
+                    rows: (n * 64) as i32,
+                    ld: self.gd as i32,
+                    col0: 5 + (j - 1) * 3,
+                    joints: j,
+                    copy_pos: 0,
+                };
+                let args = [
+                    Arg::Buf(&b.out, 0),
+                    Arg::Buf(&self.rig.soma_standard, 0),
+                    Arg::Buf(&self.rig.soma_capture, 0),
+                    Arg::Bytes(bytemuck::bytes_of(&p)),
+                    Arg::Buf(&b.out, 0),
+                ];
                 self.launch(rec, &self.glue.soma_retarget, &args, n * 64 * j as usize);
             }
             Kind::UnitreeG1 => {
-                let args = [Arg::Buf(&b.out, 0), Arg::Buf(&self.rig.f, 0), Arg::Buf(&self.rig.i, 0), Arg::Buf(&b.qpos, 0), Arg::Buf(&b.contacts, 0), Arg::Bytes(bytemuck::bytes_of(d))];
+                let args = [
+                    Arg::Buf(&b.out, 0),
+                    Arg::Buf(&self.rig.f, 0),
+                    Arg::Buf(&self.rig.i, 0),
+                    Arg::Buf(&b.qpos, 0),
+                    Arg::Buf(&b.contacts, 0),
+                    Arg::Bytes(bytemuck::bytes_of(d)),
+                ];
                 self.launch(rec, &self.glue.g1_postprocess, &args, n * 64);
             }
         }
@@ -865,12 +1380,22 @@ impl MetalModel {
         let mut found: [Option<&Npy>; MAX_INPUTS] = [None; MAX_INPUTS];
         let mut batch = None;
         for (slot, input) in found.iter_mut().zip(&self.inputs) {
-            let v = inputs.get(input.name).ok_or_else(|| anyhow!("missing input {}", input.name))?;
+            let v = inputs
+                .get(input.name)
+                .ok_or_else(|| anyhow!("missing input {}", input.name))?;
             let rows = v.shape.first().copied().unwrap_or(-1);
             let n = *batch.get_or_insert(rows);
             let row = &input.row[..input.row_dims];
             if v.shape.len() != 1 + row.len() || rows != n || v.shape[1..] != *row {
-                bail!("input {} has shape {:?}, expected [{n}, {}]", input.name, v.shape, row.iter().map(i32::to_string).collect::<Vec<_>>().join(", "));
+                bail!(
+                    "input {} has shape {:?}, expected [{n}, {}]",
+                    input.name,
+                    v.shape,
+                    row.iter()
+                        .map(i32::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
             }
             v.check().with_context(|| format!("input {}", input.name))?;
             *slot = Some(v);
@@ -894,7 +1419,11 @@ impl MetalModel {
         let b = &self.b;
         match self.spec.kind {
             Kind::Soma => (b.out.to_f32(n * 64 * self.gd), self.num_tokens(n), None),
-            Kind::UnitreeG1 => (b.qpos.to_f32(n * 64 * 36), self.num_tokens(n), Some(b.contacts.to_f32(n * 64 * 4))),
+            Kind::UnitreeG1 => (
+                b.qpos.to_f32(n * 64 * 36),
+                self.num_tokens(n),
+                Some(b.contacts.to_f32(n * 64 * 4)),
+            ),
         }
     }
 
@@ -911,11 +1440,22 @@ impl MetalModel {
 
     /// Like [`Self::run`]; `durations` (6..=16 tokens per request) replaces the durations the root
     /// network would choose (Python: `core.predict(..., num_tokens=...)`).
-    pub fn run_with_durations(&self, inputs: &HashMap<String, Npy>, durations: Option<&[i32]>) -> Result<Outputs> {
+    pub fn run_with_durations(
+        &self,
+        inputs: &HashMap<String, Npy>,
+        durations: Option<&[i32]>,
+    ) -> Result<Outputs> {
         let n = self.upload_inputs(inputs)?;
         if let Some(t) = durations {
-            if t.len() != n || t.iter().any(|v| !(config::MIN_TOKENS..=config::MAX_TOKENS).contains(v)) {
-                bail!("durations must be {n} values in {}..={}, got {t:?}", config::MIN_TOKENS, config::MAX_TOKENS);
+            if t.len() != n
+                || t.iter()
+                    .any(|v| !(config::MIN_TOKENS..=config::MAX_TOKENS).contains(v))
+            {
+                bail!(
+                    "durations must be {n} values in {}..={}, got {t:?}",
+                    config::MIN_TOKENS,
+                    config::MAX_TOKENS
+                );
             }
             self.b.nt_in.write_i32(t);
         }

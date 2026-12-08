@@ -36,16 +36,24 @@ fn run(m: &MetalModel, request: &HashMap<String, Npy>) -> Out {
 }
 
 fn finite(out: &Out) -> bool {
-    out.0.iter().chain(out.2.iter().flatten()).all(|v| v.is_finite())
+    out.0
+        .iter()
+        .chain(out.2.iter().flatten())
+        .all(|v| v.is_finite())
 }
 
 fn interface_matches_onnx_contract(name: &str) {
     let _gpu = gpu_lock();
-    let Some(m) = load(name, "float32") else { return };
+    let Some(m) = load(name, "float32") else {
+        return;
+    };
     let (motion, tokens, contacts) = run(&m, &request(name, 2, 0));
     let dim = if name == "unitree_g1" { 36 } else { 366 };
     assert_eq!(motion.len(), 2 * 64 * dim);
-    assert_eq!(contacts.as_ref().map(Vec::len), (name == "unitree_g1").then_some(2 * 64 * 4));
+    assert_eq!(
+        contacts.as_ref().map(Vec::len),
+        (name == "unitree_g1").then_some(2 * 64 * 4)
+    );
     assert_eq!(tokens.len(), 2);
     assert!(tokens.iter().all(|t| (6..=16).contains(t)));
     assert!(finite(&(motion, tokens, contacts)));
@@ -53,7 +61,9 @@ fn interface_matches_onnx_contract(name: &str) {
 
 fn chunked_commits_equal_one_command_buffer(name: &str) {
     let _gpu = gpu_lock();
-    let Some(m) = load(name, "float32") else { return };
+    let Some(m) = load(name, "float32") else {
+        return;
+    };
     let request = request(name, 3, 5);
     let chunked = run(&m, &request);
     let n = m.upload_inputs(&request).unwrap();
@@ -85,7 +95,9 @@ fn check_rows_match_singles(m: &MetalModel, request: &HashMap<String, Npy>, n: u
 
 fn batch_rows_are_independent(name: &str) {
     let _gpu = gpu_lock();
-    let Some(m) = load(name, "float32") else { return };
+    let Some(m) = load(name, "float32") else {
+        return;
+    };
     check_rows_match_singles(&m, &request(name, 4, 7), 4);
 }
 
@@ -108,13 +120,19 @@ fn generations_compile_no_pipelines(name: &str) {
     for n in 1..=6 {
         run(&m, &request(name, n, n as u64));
     }
-    assert_eq!(m.k.gemm_variants(), compiled, "a generation compiled a GEMM pipeline");
+    assert_eq!(
+        m.k.gemm_variants(),
+        compiled,
+        "a generation compiled a GEMM pipeline"
+    );
 }
 
 /// The fitted rule (an empty table, as on other GPUs) agrees with the tuned plans.
 fn fitted_rule_tracks_tuned_plans(name: &str) {
     let _gpu = gpu_lock();
-    let Some(mut m) = load(name, "float32") else { return };
+    let Some(mut m) = load(name, "float32") else {
+        return;
+    };
     let request = request(name, 4, 17);
     let tuned = run(&m, &request);
     m.k.table.clear();
@@ -128,19 +146,27 @@ fn fitted_rule_tracks_tuned_plans(name: &str) {
 /// generation can be encoded again without a new upload.
 fn encoding_leaves_inputs_unchanged(name: &str) {
     let _gpu = gpu_lock();
-    let Some(m) = load(name, "float32") else { return };
+    let Some(m) = load(name, "float32") else {
+        return;
+    };
     let first = run(&m, &request(name, 3, 9));
     for _ in 0..2 {
         let mut rec = m.recorder();
         m.encode(&mut rec, &m.dims(3, false));
         wait(&rec.commit());
-        assert_eq!(m.outputs(3), first, "re-encoding the uploaded inputs changed the result");
+        assert_eq!(
+            m.outputs(3),
+            first,
+            "re-encoding the uploaded inputs changed the result"
+        );
     }
 }
 
 fn malformed_inputs_are_refused(name: &str) {
     let _gpu = gpu_lock();
-    let Some(m) = load(name, "float32") else { return };
+    let Some(m) = load(name, "float32") else {
+        return;
+    };
     let good = request(name, 2, 0);
     let want = run(&m, &good);
     let data = m.input_names()[0]; // context_qpos / global_root_values
@@ -149,14 +175,36 @@ fn malformed_inputs_are_refused(name: &str) {
         r.insert(key.into(), v);
         r
     };
-    let refused = |r: &HashMap<String, Npy>, why: &str| assert!(m.run(r).is_err(), "{name}: accepted {why}");
-    refused(&with(data, request(name, 3, 0)[data].clone()), "an input with more rows than the others");
-    refused(&with("has_local_poses", request(name, 1, 0)["has_local_poses"].clone()), "a mask with fewer rows");
+    let refused =
+        |r: &HashMap<String, Npy>, why: &str| assert!(m.run(r).is_err(), "{name}: accepted {why}");
+    refused(
+        &with(data, request(name, 3, 0)[data].clone()),
+        "an input with more rows than the others",
+    );
+    refused(
+        &with(
+            "has_local_poses",
+            request(name, 1, 0)["has_local_poses"].clone(),
+        ),
+        "a mask with fewer rows",
+    );
     let mut shape = good[data].shape.clone();
     *shape.last_mut().unwrap() -= 1;
     let len = shape.iter().product::<i32>() as usize;
-    refused(&with(data, Npy::new(shape, NpyData::F32(vec![0.0; len])).unwrap()), "a narrower row");
-    refused(&with("allowed_pred_num_tokens", Npy { shape: vec![2, 11], data: NpyData::I32(vec![1; 21]) }), "data shorter than the shape");
+    refused(
+        &with(data, Npy::new(shape, NpyData::F32(vec![0.0; len])).unwrap()),
+        "a narrower row",
+    );
+    refused(
+        &with(
+            "allowed_pred_num_tokens",
+            Npy {
+                shape: vec![2, 11],
+                data: NpyData::I32(vec![1; 21]),
+            },
+        ),
+        "data shorter than the shape",
+    );
     let mut missing = good.clone();
     missing.remove("allowed_pred_num_tokens");
     refused(&missing, "a missing input");
@@ -166,19 +214,29 @@ fn malformed_inputs_are_refused(name: &str) {
 
 fn allowed_token_counts_are_respected(name: &str) {
     let _gpu = gpu_lock();
-    let Some(m) = load(name, "float32") else { return };
+    let Some(m) = load(name, "float32") else {
+        return;
+    };
     check_restricted(&run(&m, &restricted_request(name)).1);
 }
 
 fn forced_duration(name: &str) {
     let _gpu = gpu_lock();
-    let Some(m) = load(name, "float32") else { return };
+    let Some(m) = load(name, "float32") else {
+        return;
+    };
     let request = request(name, 2, 0);
     let out = m.run_with_durations(&request, Some(&[7, 13])).unwrap();
     assert_eq!(out.1, vec![7, 13]);
     assert!(finite(&out));
-    assert!(m.run_with_durations(&request, Some(&[5, 13])).is_err(), "duration 5 is outside 6..=16");
-    assert!(m.run_with_durations(&request, Some(&[7])).is_err(), "one duration per request");
+    assert!(
+        m.run_with_durations(&request, Some(&[5, 13])).is_err(),
+        "duration 5 is outside 6..=16"
+    );
+    assert!(
+        m.run_with_durations(&request, Some(&[7])).is_err(),
+        "one duration per request"
+    );
 }
 
 /// Shared FP16/BF16/INT8 checks (`common::tracks_fp32`), plus finite outputs.
@@ -189,7 +247,9 @@ fn check_tracks_fp32(fp32: &Out, low: &Out, check_motion: bool) {
 
 fn low_precision_tracks_fp32(name: &str) {
     let _gpu = gpu_lock();
-    let Some(fp32) = load(name, "float32") else { return };
+    let Some(fp32) = load(name, "float32") else {
+        return;
+    };
     let request = request(name, 8, 3);
     let reference = run(&fp32, &request);
     for precision in ["float16", "bfloat16"] {
@@ -200,18 +260,32 @@ fn low_precision_tracks_fp32(name: &str) {
 
 fn converted_weights_round_trip(name: &str) {
     let _gpu = gpu_lock();
-    let Some(original) = load(name, "float32") else { return };
+    let Some(original) = load(name, "float32") else {
+        return;
+    };
     let dir = temp_dir(&format!("metal-test-{name}"));
-    let path = convert(name, checkpoints(name).unwrap(), dir.path().join("w.safetensors"), mlx_rs::Dtype::Float32).unwrap();
+    let path = convert(
+        name,
+        checkpoints(name).unwrap(),
+        dir.path().join("w.safetensors"),
+        mlx_rs::Dtype::Float32,
+    )
+    .unwrap();
     let reloaded = MetalModel::from_converted(&path, 32, "float32").unwrap();
     drop(dir);
     let request = request(name, 2, 4);
-    assert_eq!(run(&original, &request), run(&reloaded, &request), "outputs differ after the round trip");
+    assert_eq!(
+        run(&original, &request),
+        run(&reloaded, &request),
+        "outputs differ after the round trip"
+    );
 }
 
 fn quantized_8bit_tracks_fp32(name: &str) {
     let _gpu = gpu_lock();
-    let Some(fp32) = load(name, "float32") else { return };
+    let Some(fp32) = load(name, "float32") else {
+        return;
+    };
     let q8 = load(name, "int8").unwrap();
     let request = request(name, 16, 21);
     check_tracks_fp32(&run(&fp32, &request), &run(&q8, &request), false);
@@ -225,7 +299,10 @@ fn batch_larger_than_max_batch_is_refused(name: &str) {
     assert!(m.run(&request(name, 2, 0)).is_ok());
     // Encoding directly: `dims` refuses batches the buffers cannot hold.
     for b in [0, 3] {
-        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| m.dims(b, false))).is_err(), "dims({b}) with max_batch 2");
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| m.dims(b, false))).is_err(),
+            "dims({b}) with max_batch 2"
+        );
     }
 }
 

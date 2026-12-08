@@ -58,16 +58,48 @@ pub(super) struct Decoder {
 
 impl Decoder {
     /// Every conv and linear layer with a name for error messages.
-    pub fn check(&self, name: &str, cin: usize, target_dim: usize, ext_dim: usize, cout: usize, width: usize) -> Result<()> {
-        ensure!(self.conv0.cin == cin, "{name}: conv0 reads {} channels, expected {cin}", self.conv0.cin);
-        ensure!(self.out.n == cout, "{name}: output conv writes {} channels, expected {cout}", self.out.n);
-        ensure!(self.levels.len() == 2, "{name}: {} levels, expected 2", self.levels.len());
+    pub fn check(
+        &self,
+        name: &str,
+        cin: usize,
+        target_dim: usize,
+        ext_dim: usize,
+        cout: usize,
+        width: usize,
+    ) -> Result<()> {
+        ensure!(
+            self.conv0.cin == cin,
+            "{name}: conv0 reads {} channels, expected {cin}",
+            self.conv0.cin
+        );
+        ensure!(
+            self.out.n == cout,
+            "{name}: output conv writes {} channels, expected {cout}",
+            self.out.n
+        );
+        ensure!(
+            self.levels.len() == 2,
+            "{name}: {} levels, expected 2",
+            self.levels.len()
+        );
         let mut convs: Vec<&Conv> = vec![&self.conv0, &self.post, &self.out];
         for (i, l) in self.levels.iter().enumerate() {
             let fpp = 4 >> i;
-            ensure!(l.target.k == target_dim, "{name}: level {i} target layer reads {}, expected {target_dim}", l.target.k);
-            ensure!(l.ext.k == width + fpp * ext_dim, "{name}: level {i} external layer reads {}, expected {}", l.ext.k, width + fpp * ext_dim);
-            ensure!(l.target.n <= width && l.ext.n <= width, "{name}: level {i} layers wider than {width}");
+            ensure!(
+                l.target.k == target_dim,
+                "{name}: level {i} target layer reads {}, expected {target_dim}",
+                l.target.k
+            );
+            ensure!(
+                l.ext.k == width + fpp * ext_dim,
+                "{name}: level {i} external layer reads {}, expected {}",
+                l.ext.k,
+                width + fpp * ext_dim
+            );
+            ensure!(
+                l.target.n <= width && l.ext.n <= width,
+                "{name}: level {i} layers wider than {width}"
+            );
             convs.push(&l.up);
             for (a, b) in &l.res {
                 convs.push(a);
@@ -75,8 +107,18 @@ impl Decoder {
             }
         }
         for c in convs {
-            ensure!(c.n <= width.max(cout) && c.cin <= width.max(cin), "{name}: conv {}x{}x{} exceeds the decoder buffers ({width} channels)", c.n, c.taps, c.cin);
-            ensure!(c.taps % 2 == 1, "{name}: conv kernel size {} must be odd", c.taps);
+            ensure!(
+                c.n <= width.max(cout) && c.cin <= width.max(cin),
+                "{name}: conv {}x{}x{} exceeds the decoder buffers ({width} channels)",
+                c.n,
+                c.taps,
+                c.cin
+            );
+            ensure!(
+                c.taps % 2 == 1,
+                "{name}: conv kernel size {} must be odd",
+                c.taps
+            );
         }
         Ok(())
     }
@@ -89,7 +131,9 @@ pub(super) struct Loader<'a> {
 
 impl Loader<'_> {
     fn tensor(&self, name: &str) -> Result<&Array> {
-        self.t.get(name).ok_or_else(|| anyhow!("missing weight {name}"))
+        self.t
+            .get(name)
+            .ok_or_else(|| anyhow!("missing weight {name}"))
     }
     pub fn buf(&self, name: &str) -> Result<Buf> {
         upload(self.gpu, self.t, name)
@@ -98,20 +142,43 @@ impl Loader<'_> {
         Ok(to_vec_f32(self.tensor(name)?)?)
     }
     pub fn shape(&self, name: &str) -> Result<Vec<usize>> {
-        Ok(self.tensor(name)?.shape().iter().map(|&d| d as usize).collect())
+        Ok(self
+            .tensor(name)?
+            .shape()
+            .iter()
+            .map(|&d| d as usize)
+            .collect())
     }
     pub fn lin(&self, p: &str) -> Result<Lin> {
         let s = self.shape(&format!("{p}.weight"))?;
         ensure!(s.len() == 2, "{p}.weight: expected 2 dimensions, got {s:?}");
-        Ok(Lin { w: Weight::Dense(self.buf(&format!("{p}.weight"))?), b: self.buf(&format!("{p}.bias"))?, n: s[0], k: s[1] })
+        Ok(Lin {
+            w: Weight::Dense(self.buf(&format!("{p}.weight"))?),
+            b: self.buf(&format!("{p}.bias"))?,
+            n: s[0],
+            k: s[1],
+        })
     }
     pub fn conv(&self, p: &str, dil: usize) -> Result<Conv> {
         let s = self.shape(&format!("{p}.weight"))?; // (out, k, in), already channels-last
         ensure!(s.len() == 3, "{p}.weight: expected 3 dimensions, got {s:?}");
-        Ok(Conv { w: Weight::Dense(self.buf(&format!("{p}.weight"))?), b: self.buf(&format!("{p}.bias"))?, n: s[0], taps: s[1], cin: s[2], dil })
+        Ok(Conv {
+            w: Weight::Dense(self.buf(&format!("{p}.weight"))?),
+            b: self.buf(&format!("{p}.bias"))?,
+            n: s[0],
+            taps: s[1],
+            cin: s[2],
+            dil,
+        })
     }
     pub fn fc(&self, p: &str) -> Result<FcBlock> {
-        Ok(FcBlock { layers: vec![self.lin(&format!("{p}.fc_layers.0"))?, self.lin(&format!("{p}.fc_layers.1"))?], proj: self.lin(&format!("{p}.forward_projection"))? })
+        Ok(FcBlock {
+            layers: vec![
+                self.lin(&format!("{p}.fc_layers.0"))?,
+                self.lin(&format!("{p}.fc_layers.1"))?,
+            ],
+            proj: self.lin(&format!("{p}.forward_projection"))?,
+        })
     }
     pub fn decoder(&self, p: &str) -> Result<Decoder> {
         let mut levels = Vec::new();
@@ -119,7 +186,10 @@ impl Loader<'_> {
             let res = (0..4)
                 .map(|j| {
                     let dil = 3usize.pow(3 - j as u32);
-                    Ok((self.conv(&format!("{p}.model.{}.0.model.{j}.conv1", 2 + i), dil)?, self.conv(&format!("{p}.model.{}.0.model.{j}.conv2", 2 + i), 1)?))
+                    Ok((
+                        self.conv(&format!("{p}.model.{}.0.model.{j}.conv1", 2 + i), dil)?,
+                        self.conv(&format!("{p}.model.{}.0.model.{j}.conv2", 2 + i), 1)?,
+                    ))
                 })
                 .collect::<Result<_>>()?;
             levels.push(Level {
@@ -129,7 +199,12 @@ impl Loader<'_> {
                 up: self.conv(&format!("{p}.model.{}.2", 2 + i), 1)?,
             });
         }
-        Ok(Decoder { conv0: self.conv(&format!("{p}.model.0"), 1)?, levels, post: self.conv(&format!("{p}.model.4"), 1)?, out: self.conv(&format!("{p}.model.6"), 1)? })
+        Ok(Decoder {
+            conv0: self.conv(&format!("{p}.model.0"), 1)?,
+            levels,
+            post: self.conv(&format!("{p}.model.4"), 1)?,
+            out: self.conv(&format!("{p}.model.6"), 1)?,
+        })
     }
     /// The first `n` rows of a (seq, 1, dim) position table, as `T`.
     pub fn pos_table(&self, name: &str, n: usize) -> Result<Buf> {
@@ -141,27 +216,56 @@ impl Loader<'_> {
 }
 
 fn cpu_linear(x: &[f32], w: &[f32], b: &[f32], n: usize, k: usize) -> Vec<f32> {
-    (0..n).map(|j| b[j] + (0..k).map(|i| x[i] * w[j * k + i]).sum::<f32>()).collect()
+    (0..n)
+        .map(|j| b[j] + (0..k).map(|i| x[i] * w[j * k + i]).sum::<f32>())
+        .collect()
 }
 
 /// The pose network's token embedding in the release configuration (every token masked at the
 /// single step): FCBlock(pose_token_emb[h * (codes + 1) + mask_id] for each head), split into 4
 /// frames (640 = 4 x 160). Weights and every intermediate are rounded to `T` like the network.
-pub(super) fn token_const(l: &Loader, prec: Precision, heads: usize, codes: usize, cw: usize) -> Result<Vec<f32>> {
+pub(super) fn token_const(
+    l: &Loader,
+    prec: Precision,
+    heads: usize,
+    codes: usize,
+    cw: usize,
+) -> Result<Vec<f32>> {
     let emb = l.vec("pose.pose_token_emb.weight")?;
-    ensure!(emb.len() >= heads * (codes + 1) * cw, "pose.pose_token_emb.weight: {} values, need {}", emb.len(), heads * (codes + 1) * cw);
-    let tok: Vec<f32> = (0..heads).flat_map(|h| emb[(h * (codes + 1) + codes) * cw..(h * (codes + 1) + codes + 1) * cw].to_vec()).collect();
+    ensure!(
+        emb.len() >= heads * (codes + 1) * cw,
+        "pose.pose_token_emb.weight: {} values, need {}",
+        emb.len(),
+        heads * (codes + 1) * cw
+    );
+    let tok: Vec<f32> = (0..heads)
+        .flat_map(|h| {
+            emb[(h * (codes + 1) + codes) * cw..(h * (codes + 1) + codes + 1) * cw].to_vec()
+        })
+        .collect();
     let fc = |p: &str| -> Result<(Vec<f32>, Vec<f32>, usize, usize)> {
         let s = l.shape(&format!("{p}.weight"))?;
         ensure!(s.len() == 2, "{p}.weight: expected 2 dimensions, got {s:?}");
-        Ok((l.vec(&format!("{p}.weight"))?, l.vec(&format!("{p}.bias"))?, s[0], s[1]))
+        Ok((
+            l.vec(&format!("{p}.weight"))?,
+            l.vec(&format!("{p}.bias"))?,
+            s[0],
+            s[1],
+        ))
     };
     let (w0, b0, n0, k0) = fc("pose.proj_pose_token_emb.fc_layers.0")?;
     let (w1, b1, n1, k1) = fc("pose.proj_pose_token_emb.fc_layers.1")?;
     let (w2, b2, n2, k2) = fc("pose.proj_pose_token_emb.forward_projection")?;
-    ensure!(k0 == tok.len() && k1 == n0 && k2 == n1, "pose.proj_pose_token_emb: layer shapes do not chain");
+    ensure!(
+        k0 == tok.len() && k1 == n0 && k2 == n1,
+        "pose.proj_pose_token_emb: layer shapes do not chain"
+    );
     let rt = |v: Vec<f32>| prec.decode(&prec.encode(&v));
-    let leaky_t = |v: Vec<f32>| v.into_iter().map(|x| prec.decode(&prec.encode(&[x * 0.01]))[0].max(x)).collect::<Vec<f32>>();
+    let leaky_t = |v: Vec<f32>| {
+        v.into_iter()
+            .map(|x| prec.decode(&prec.encode(&[x * 0.01]))[0].max(x))
+            .collect::<Vec<f32>>()
+    };
     let (w0, b0, w1, b1, w2, b2) = (rt(w0), rt(b0), rt(w1), rt(b1), rt(w2), rt(b2));
     let h0 = leaky_t(rt(cpu_linear(&rt(tok), &w0, &b0, n0, k0)));
     let h1 = leaky_t(rt(cpu_linear(&h0, &w1, &b1, n1, k1)));
@@ -177,7 +281,9 @@ pub(super) struct Rig {
 }
 
 fn entry<'a>(a: &'a HashMap<String, Npy>, name: &str, len: usize) -> Result<&'a Npy> {
-    let v = a.get(name).ok_or_else(|| anyhow!("rig asset: missing {name}"))?;
+    let v = a
+        .get(name)
+        .ok_or_else(|| anyhow!("rig asset: missing {name}"))?;
     let n: usize = v.shape.iter().map(|&d| d as usize).product();
     ensure!(n == len, "rig asset: {name} has {n} values, expected {len}");
     Ok(v)
@@ -189,12 +295,18 @@ pub(super) fn rig(gpu: &Gpu, spec: &ModelSpec) -> Result<Rig> {
     Ok(match spec.kind {
         Kind::UnitreeG1 => {
             // G1Off in model.metal: 29 hinges, 30 MuJoCo bodies, 34 model joints.
-            ensure!(j == 34, "G1 rig tables are laid out for 34 model joints, got {j}");
+            ensure!(
+                j == 34,
+                "G1 rig tables are laid out for 34 model joints, got {j}"
+            );
             let mapping = entry(&a, "mujoco_indices_to_motion_indices", 29)?.to_i32();
             let q2t = entry(&a, "rot_offsets_q2t", 34 * 9)?.to_f32();
             let mut q2t_mapped = Vec::with_capacity(29 * 9);
             for &m in &mapping {
-                let m = usize::try_from(m).ok().filter(|&m| m < 34).ok_or_else(|| anyhow!("rig asset: motion index {m} out of range"))?;
+                let m = usize::try_from(m)
+                    .ok()
+                    .filter(|&m| m < 34)
+                    .ok_or_else(|| anyhow!("rig asset: motion index {m} out of range"))?;
                 q2t_mapped.extend_from_slice(&q2t[m * 9..m * 9 + 9]);
             }
             let f: Vec<f32> = [
@@ -214,7 +326,12 @@ pub(super) fn rig(gpu: &Gpu, spec: &ModelSpec) -> Result<Rig> {
                 mapping,
             ]
             .concat();
-            Rig { f: gpu.upload(&f), i: gpu.upload_i32(&i), soma_capture: gpu.buffer(4), soma_standard: gpu.buffer(4) }
+            Rig {
+                f: gpu.upload(&f),
+                i: gpu.upload_i32(&i),
+                soma_capture: gpu.buffer(4),
+                soma_standard: gpu.buffer(4),
+            }
         }
         Kind::Soma => Rig {
             f: gpu.buffer(4),

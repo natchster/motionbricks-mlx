@@ -31,11 +31,16 @@ pub fn gpu_lock() -> MutexGuard<'static, ()> {
 }
 
 pub fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf()
 }
 
 pub fn golden_root() -> PathBuf {
-    std::env::var_os("MOTIONBRICKS_GOLDEN").map(PathBuf::from).unwrap_or_else(|| root().join("sandbox/golden"))
+    std::env::var_os("MOTIONBRICKS_GOLDEN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root().join("sandbox/golden"))
 }
 
 /// Whether missing inputs fail the tests (`MOTIONBRICKS_REQUIRE_FIXTURES=1`) instead of skipping.
@@ -54,9 +59,15 @@ pub fn skip(reason: &str) {
 /// The checkpoint folder of `name`, or `None` (after [`skip`]) when it is missing.
 pub fn checkpoints(name: &str) -> Option<PathBuf> {
     let dir = checkpoint_dir(name);
-    let has = dir.is_dir() && std::fs::read_dir(&dir).map(|mut d| d.next().is_some()).unwrap_or(false);
+    let has = dir.is_dir()
+        && std::fs::read_dir(&dir)
+            .map(|mut d| d.next().is_some())
+            .unwrap_or(false);
     if !has {
-        skip(&format!("{name} checkpoints missing in {} (run model-rs/scripts/download_weights.sh)", dir.display()));
+        skip(&format!(
+            "{name} checkpoints missing in {} (run model-rs/scripts/download_weights.sh)",
+            dir.display()
+        ));
         return None;
     }
     Some(dir)
@@ -66,7 +77,10 @@ pub fn checkpoints(name: &str) -> Option<PathBuf> {
 pub fn golden(name: &str, case: &str) -> Option<HashMap<String, Npy>> {
     let path = golden_root().join(name).join(format!("{case}.npz"));
     if !path.is_file() {
-        skip(&format!("golden fixture {} missing (made by the sandbox: sandbox/setup.sh)", path.display()));
+        skip(&format!(
+            "golden fixture {} missing (made by the sandbox: sandbox/setup.sh)",
+            path.display()
+        ));
         return None;
     }
     Some(load_npz(&path).expect("golden fixture loads"))
@@ -86,7 +100,13 @@ pub fn restricted_request(name: &str) -> HashMap<String, Npy> {
         allowed[i * width + i] = 1;
         allowed[i * width + width - 1 - i] = 1;
     }
-    request.insert("allowed_pred_num_tokens".into(), Npy { shape: vec![6, width as i32], data: NpyData::I32(allowed) });
+    request.insert(
+        "allowed_pred_num_tokens".into(),
+        Npy {
+            shape: vec![6, width as i32],
+            data: NpyData::I32(allowed),
+        },
+    );
     request
 }
 
@@ -94,20 +114,40 @@ pub fn restricted_request(name: &str) -> HashMap<String, Npy> {
 pub fn check_restricted(tokens: &[i32]) {
     assert_eq!(tokens.len(), 6);
     for (i, &count) in tokens.iter().enumerate() {
-        assert!([i as i32, 10 - i as i32].contains(&(count - 6)), "row {i}: {count} tokens not allowed");
+        assert!(
+            [i as i32, 10 - i as i32].contains(&(count - 6)),
+            "row {i}: {count} tokens not allowed"
+        );
     }
 }
 
 /// Shared by the FP16/BF16 and INT8 tests (`test_model.py`): >= 75% of durations match FP32,
 /// and (`check_motion`) the median deviation stays below 0.05 where the duration matches.
 /// Finiteness is checked by the callers.
-pub fn tracks_fp32(fp32_tokens: &[i32], low_tokens: &[i32], fp32_motion: &[f32], low_motion: &[f32], check_motion: bool) {
-    let same: Vec<bool> = fp32_tokens.iter().zip(low_tokens).map(|(x, y)| x == y).collect();
+pub fn tracks_fp32(
+    fp32_tokens: &[i32],
+    low_tokens: &[i32],
+    fp32_motion: &[f32],
+    low_motion: &[f32],
+    check_motion: bool,
+) {
+    let same: Vec<bool> = fp32_tokens
+        .iter()
+        .zip(low_tokens)
+        .map(|(x, y)| x == y)
+        .collect();
     let agree = same.iter().filter(|&&s| s).count();
-    assert!(agree * 4 >= same.len() * 3, "only {agree}/{} durations match FP32", same.len());
+    assert!(
+        agree * 4 >= same.len() * 3,
+        "only {agree}/{} durations match FP32",
+        same.len()
+    );
     if check_motion {
         let per = fp32_motion.len() / same.len();
-        let diffs: Vec<f32> = (0..fp32_motion.len()).filter(|k| same[k / per]).map(|k| (fp32_motion[k] - low_motion[k]).abs()).collect();
+        let diffs: Vec<f32> = (0..fp32_motion.len())
+            .filter(|k| same[k / per])
+            .map(|k| (fp32_motion[k] - low_motion[k]).abs())
+            .collect();
         let m = median(diffs);
         assert!(m < 0.05, "median |diff| {m} where durations match");
     }
@@ -117,7 +157,10 @@ pub use tempfile::TempDir;
 
 /// A fresh, uniquely named temporary directory, removed when dropped (also when the test panics).
 pub fn temp_dir(label: &str) -> TempDir {
-    tempfile::Builder::new().prefix(&format!("motionbricks-rs-{label}-")).tempdir().expect("create temp dir")
+    tempfile::Builder::new()
+        .prefix(&format!("motionbricks-rs-{label}-"))
+        .tempdir()
+        .expect("create temp dir")
 }
 
 /// One `#[test]` per function and model: `mod unitree_g1 { fn t() }` and `mod soma { fn t() }`.
@@ -136,12 +179,17 @@ pub type Cases = Vec<(&'static str, HashMap<String, Npy>)>;
 
 /// All five golden cases of `name`, or `None` if any is missing.
 pub fn goldens(name: &str) -> Option<Cases> {
-    CASES.iter().map(|case| golden(name, case).map(|g| (*case, g))).collect()
+    CASES
+        .iter()
+        .map(|case| golden(name, case).map(|g| (*case, g)))
+        .collect()
 }
 
 /// The `in.*` entries of a golden fixture, renamed to the ONNX input names.
 pub fn golden_inputs(g: &HashMap<String, Npy>) -> HashMap<String, Npy> {
-    g.iter().filter_map(|(k, v)| k.strip_prefix("in.").map(|n| (n.to_string(), v.clone()))).collect()
+    g.iter()
+        .filter_map(|(k, v)| k.strip_prefix("in.").map(|n| (n.to_string(), v.clone())))
+        .collect()
 }
 
 /// max |got - want| / max |want| over the kept elements (Python: `rel_err`).
@@ -159,11 +207,23 @@ pub fn rel_err(got: &[f32], want: &[f32], keep: impl Fn(usize) -> bool) -> f64 {
 
 pub fn max_abs(got: &[f32], want: &[f32], keep: impl Fn(usize) -> bool) -> f32 {
     assert_eq!(got.len(), want.len(), "length mismatch");
-    got.iter().zip(want).enumerate().filter(|(k, _)| keep(*k)).map(|(_, (a, b))| (a - b).abs()).fold(0.0, f32::max)
+    got.iter()
+        .zip(want)
+        .enumerate()
+        .filter(|(k, _)| keep(*k))
+        .map(|(_, (a, b))| (a - b).abs())
+        .fold(0.0, f32::max)
 }
 
 pub fn argmax_rows(values: &[f32], width: usize) -> Vec<usize> {
-    values.chunks(width).map(|r| r.iter().enumerate().fold(0, |b, (k, &x)| if x > r[b] { k } else { b })).collect()
+    values
+        .chunks(width)
+        .map(|r| {
+            r.iter()
+                .enumerate()
+                .fold(0, |b, (k, &x)| if x > r[b] { k } else { b })
+        })
+        .collect()
 }
 
 /// Upper median (the middle element after sorting; NaN sorts last). Panics on an empty vector.
@@ -184,7 +244,12 @@ impl Failures {
         }
     }
     pub fn finish(self) {
-        assert!(self.0.is_empty(), "{} failure(s):\n  {}", self.0.len(), self.0.join("\n  "));
+        assert!(
+            self.0.is_empty(),
+            "{} failure(s):\n  {}",
+            self.0.len(),
+            self.0.join("\n  ")
+        );
     }
 }
 
@@ -192,11 +257,24 @@ impl Failures {
 /// chosen duration. `out`: `pred_qpos` (G1) or `pred_global_motions` (SOMA), flattened.
 #[allow(clippy::too_many_arguments)]
 pub fn check_end_to_end(
-    f: &mut Failures, name: &str, case: &str, label: &str, g: &HashMap<String, Npy>, out: &[f32], durations: &[i32], contacts: Option<&[f32]>,
+    f: &mut Failures,
+    name: &str,
+    case: &str,
+    label: &str,
+    g: &HashMap<String, Npy>,
+    out: &[f32],
+    durations: &[i32],
+    contacts: Option<&[f32]>,
 ) {
     let counts = g["pred_num_tokens"].to_i32();
-    f.check(durations == counts.as_slice(), || format!("{case}/{label}: durations {durations:?} != {counts:?}"));
-    let key = if name == "soma" { "pred_global_motions" } else { "pred_qpos" };
+    f.check(durations == counts.as_slice(), || {
+        format!("{case}/{label}: durations {durations:?} != {counts:?}")
+    });
+    let key = if name == "soma" {
+        "pred_global_motions"
+    } else {
+        "pred_qpos"
+    };
     let shape = &g[key].shape;
     let (frames, dim) = (shape[1] as usize, shape[2] as usize);
     let valid = |k: usize| (k / dim) % frames < 4 * counts[k / (dim * frames)] as usize;
@@ -204,17 +282,27 @@ pub fn check_end_to_end(
     if name == "unitree_g1" {
         let q = max_abs(out, &want, valid);
         f.check(q < 5e-4, || format!("{case}/{label}: qpos max abs {q}"));
-        let c = max_abs(contacts.unwrap(), &g["pred_foot_contacts"].to_f32(), |k| (k / 4) % frames < 4 * counts[k / (4 * frames)] as usize);
+        let c = max_abs(contacts.unwrap(), &g["pred_foot_contacts"].to_f32(), |k| {
+            (k / 4) % frames < 4 * counts[k / (4 * frames)] as usize
+        });
         f.check(c < 5e-3, || format!("{case}/{label}: contacts max abs {c}"));
     } else {
         // SOMA global features: root 0..5, rotations 92..272 (Gram-Schmidt, looser), the rest.
         let rot = 92..272;
         let root = max_abs(out, &want, |k| valid(k) && k % dim < 5);
         let rots = max_abs(out, &want, |k| valid(k) && rot.contains(&(k % dim)));
-        let other = max_abs(out, &want, |k| valid(k) && k % dim >= 5 && !rot.contains(&(k % dim)));
-        f.check(root < 1e-4, || format!("{case}/{label}: root max abs {root}"));
-        f.check(other < 1e-3, || format!("{case}/{label}: features max abs {other}"));
-        f.check(rots < 3e-3, || format!("{case}/{label}: rotations max abs {rots}"));
+        let other = max_abs(out, &want, |k| {
+            valid(k) && k % dim >= 5 && !rot.contains(&(k % dim))
+        });
+        f.check(root < 1e-4, || {
+            format!("{case}/{label}: root max abs {root}")
+        });
+        f.check(other < 1e-3, || {
+            format!("{case}/{label}: features max abs {other}")
+        });
+        f.check(rots < 3e-3, || {
+            format!("{case}/{label}: rotations max abs {rots}")
+        });
     }
 }
 
@@ -234,7 +322,12 @@ impl Rand {
 }
 
 /// Random encoder-layer weights under `t.layers.{i}.*` (PyTorch names, MLX layout).
-pub fn encoder_weights(rng: &mut Rand, layers: usize, d: usize, ffn: usize) -> HashMap<String, Vec<f32>> {
+pub fn encoder_weights(
+    rng: &mut Rand,
+    layers: usize,
+    d: usize,
+    ffn: usize,
+) -> HashMap<String, Vec<f32>> {
     let mut w = HashMap::new();
     for i in 0..layers {
         let p = |n: &str| format!("t.layers.{i}.{n}");
@@ -279,22 +372,53 @@ pub fn to_arrays(w: &HashMap<String, Vec<f32>>, d: usize, ffn: usize) -> HashMap
 
 /// PyTorch `TransformerEncoderLayer` (post-norm, ReLU) in float64; `pad[b * l + j]` = padded key.
 #[allow(clippy::too_many_arguments)]
-pub fn reference_layer(x: &[f64], w: &HashMap<String, Vec<f32>>, layer: usize, b: usize, l: usize, d: usize, ffn: usize, heads: usize, pad: &[bool]) -> Vec<f64> {
-    let g = |n: &str| w[&format!("t.layers.{layer}.{n}")].iter().map(|&v| v as f64).collect::<Vec<f64>>();
+pub fn reference_layer(
+    x: &[f64],
+    w: &HashMap<String, Vec<f32>>,
+    layer: usize,
+    b: usize,
+    l: usize,
+    d: usize,
+    ffn: usize,
+    heads: usize,
+    pad: &[bool],
+) -> Vec<f64> {
+    let g = |n: &str| {
+        w[&format!("t.layers.{layer}.{n}")]
+            .iter()
+            .map(|&v| v as f64)
+            .collect::<Vec<f64>>()
+    };
     let lin = |x: &[f64], wt: &[f64], bias: &[f64], n: usize, k: usize| -> Vec<f64> {
         let rows = x.len() / k;
-        (0..rows * n).map(|o| (0..k).map(|c| x[(o / n) * k + c] * wt[(o % n) * k + c]).sum::<f64>() + bias[o % n]).collect()
+        (0..rows * n)
+            .map(|o| {
+                (0..k)
+                    .map(|c| x[(o / n) * k + c] * wt[(o % n) * k + c])
+                    .sum::<f64>()
+                    + bias[o % n]
+            })
+            .collect()
     };
     let ln = |x: &[f64], wt: &[f64], bias: &[f64]| -> Vec<f64> {
         x.chunks(d)
             .flat_map(|r| {
                 let mu = r.iter().sum::<f64>() / d as f64;
                 let var = r.iter().map(|v| (v - mu).powi(2)).sum::<f64>() / d as f64;
-                r.iter().enumerate().map(move |(c, v)| (v - mu) / (var + 1e-5).sqrt() * wt[c] + bias[c]).collect::<Vec<_>>()
+                r.iter()
+                    .enumerate()
+                    .map(move |(c, v)| (v - mu) / (var + 1e-5).sqrt() * wt[c] + bias[c])
+                    .collect::<Vec<_>>()
             })
             .collect()
     };
-    let qkv = lin(x, &g("self_attn.in_proj.weight"), &g("self_attn.in_proj.bias"), 3 * d, d);
+    let qkv = lin(
+        x,
+        &g("self_attn.in_proj.weight"),
+        &g("self_attn.in_proj.bias"),
+        3 * d,
+        d,
+    );
     let hd = d / heads;
     let mut att = vec![0f64; b * l * d];
     for bi in 0..b {
@@ -306,7 +430,10 @@ pub fn reference_layer(x: &[f64], w: &HashMap<String, Vec<f32>>, layer: usize, b
                         if pad[bi * l + j] {
                             f64::NEG_INFINITY
                         } else {
-                            (0..hd).map(|c| q(c) * qkv[(bi * l + j) * 3 * d + d + h * hd + c]).sum::<f64>() / (hd as f64).sqrt()
+                            (0..hd)
+                                .map(|c| q(c) * qkv[(bi * l + j) * 3 * d + d + h * hd + c])
+                                .sum::<f64>()
+                                / (hd as f64).sqrt()
                         }
                     })
                     .collect();
@@ -314,15 +441,33 @@ pub fn reference_layer(x: &[f64], w: &HashMap<String, Vec<f32>>, layer: usize, b
                 let e: Vec<f64> = s.iter().map(|v| (v - mx).exp()).collect();
                 let z: f64 = e.iter().sum();
                 for c in 0..hd {
-                    att[(bi * l + i) * d + h * hd + c] = (0..l).map(|j| e[j] / z * qkv[(bi * l + j) * 3 * d + 2 * d + h * hd + c]).sum();
+                    att[(bi * l + i) * d + h * hd + c] = (0..l)
+                        .map(|j| e[j] / z * qkv[(bi * l + j) * 3 * d + 2 * d + h * hd + c])
+                        .sum();
                 }
             }
         }
     }
-    let o = lin(&att, &g("self_attn.out_proj.weight"), &g("self_attn.out_proj.bias"), d, d);
-    let x1 = ln(&x.iter().zip(&o).map(|(a, c)| a + c).collect::<Vec<_>>(), &g("norm1.weight"), &g("norm1.bias"));
-    let h1: Vec<f64> = lin(&x1, &g("linear1.weight"), &g("linear1.bias"), ffn, d).into_iter().map(|v| v.max(0.0)).collect();
+    let o = lin(
+        &att,
+        &g("self_attn.out_proj.weight"),
+        &g("self_attn.out_proj.bias"),
+        d,
+        d,
+    );
+    let x1 = ln(
+        &x.iter().zip(&o).map(|(a, c)| a + c).collect::<Vec<_>>(),
+        &g("norm1.weight"),
+        &g("norm1.bias"),
+    );
+    let h1: Vec<f64> = lin(&x1, &g("linear1.weight"), &g("linear1.bias"), ffn, d)
+        .into_iter()
+        .map(|v| v.max(0.0))
+        .collect();
     let f = lin(&h1, &g("linear2.weight"), &g("linear2.bias"), d, ffn);
-    ln(&x1.iter().zip(&f).map(|(a, c)| a + c).collect::<Vec<_>>(), &g("norm2.weight"), &g("norm2.bias"))
+    ln(
+        &x1.iter().zip(&f).map(|(a, c)| a + c).collect::<Vec<_>>(),
+        &g("norm2.weight"),
+        &g("norm2.bias"),
+    )
 }
-

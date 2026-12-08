@@ -23,7 +23,9 @@ fn main() -> Result<()> {
     let (name, checkpoints, request, precision) = match &args[..] {
         [_, n, c, r] => (n, c, r, "float32"),
         [_, n, c, r, p] => (n, c, r, p.as_str()),
-        _ => anyhow::bail!("usage: generate <soma|unitree_g1> <checkpoint dir> <batch | request.npz> [float32|float16|bfloat16|int8]"),
+        _ => anyhow::bail!(
+            "usage: generate <soma|unitree_g1> <checkpoint dir> <batch | request.npz> [float32|float16|bfloat16|int8]"
+        ),
     };
     let precision: Precision = precision.parse()?;
     let model = Rc::new(MotionBricks::load(name, checkpoints, precision)?); // INT8: float32 + quantize(8, 64)
@@ -37,8 +39,17 @@ fn main() -> Result<()> {
     let tokens = to_vec_i32(&outputs[1])?;
     let motion = to_vec_f32(&outputs[0])?;
     for (i, n) in tokens.iter().enumerate() {
-        println!("request {i}: {n} tokens = {} frames at 30 fps ({:.2} s)", 4 * n, 4.0 * *n as f32 / 30.0);
+        println!(
+            "request {i}: {n} tokens = {} frames at 30 fps ({:.2} s)",
+            4 * n,
+            4.0 * *n as f32 / 30.0
+        );
     }
-    println!("{precision}: {} {:?}, {} values", model.output_names()[0], outputs[0].shape(), motion.len());
+    println!(
+        "{precision}: {} {:?}, {} values",
+        model.output_names()[0],
+        outputs[0].shape(),
+        motion.len()
+    );
     Ok(())
 }

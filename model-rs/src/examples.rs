@@ -30,7 +30,10 @@ impl Rng {
     pub fn new(seed: u64) -> Self {
         // PCG's default stream, and the seeding of this generator's earlier hand-written version,
         // so every seed keeps its values (pinned in `rng_is_pinned`).
-        Rng(Pcg32::new(seed.wrapping_mul(6364136223846793005), 0x0a02_bdbf_7bb3_c0a7))
+        Rng(Pcg32::new(
+            seed.wrapping_mul(6364136223846793005),
+            0x0a02_bdbf_7bb3_c0a7,
+        ))
     }
     pub fn next_u32(&mut self) -> u32 {
         self.0.next_u32()
@@ -48,27 +51,47 @@ impl Rng {
 }
 
 fn f32s(data: Vec<f32>, shape: &[usize]) -> Npy {
-    Npy { shape: shape.iter().map(|&d| d as i32).collect(), data: NpyData::F32(data) }
+    Npy {
+        shape: shape.iter().map(|&d| d as i32).collect(),
+        data: NpyData::F32(data),
+    }
 }
 
 fn i32s(data: Vec<i32>, shape: &[usize]) -> Npy {
-    Npy { shape: shape.iter().map(|&d| d as i32).collect(), data: NpyData::I32(data) }
+    Npy {
+        shape: shape.iter().map(|&d| d as i32).collect(),
+        data: NpyData::I32(data),
+    }
 }
 
 /// `has` (context + 4 targets) and `has_local` (velocities unknown at the last context pose and
 /// the last target pose), each `(batch, 8)`.
 fn masks(batch: usize) -> (Npy, Npy) {
     let num_targets = 4;
-    let row: Vec<i32> = (0..CONTEXT_AND_TARGET).map(|k| (k < 4 + num_targets) as i32).collect();
+    let row: Vec<i32> = (0..CONTEXT_AND_TARGET)
+        .map(|k| (k < 4 + num_targets) as i32)
+        .collect();
     let mut local = row.clone();
     local[3] = 0;
     local[3 + num_targets] = 0;
-    let rep = |r: &Vec<i32>| r.iter().copied().cycle().take(batch * CONTEXT_AND_TARGET).collect::<Vec<_>>();
-    (i32s(rep(&row), &[batch, CONTEXT_AND_TARGET]), i32s(rep(&local), &[batch, CONTEXT_AND_TARGET]))
+    let rep = |r: &Vec<i32>| {
+        r.iter()
+            .copied()
+            .cycle()
+            .take(batch * CONTEXT_AND_TARGET)
+            .collect::<Vec<_>>()
+    };
+    (
+        i32s(rep(&row), &[batch, CONTEXT_AND_TARGET]),
+        i32s(rep(&local), &[batch, CONTEXT_AND_TARGET]),
+    )
 }
 
 fn allowed(batch: usize) -> Npy {
-    i32s(vec![1; batch * NUM_TOKEN_CHOICES], &[batch, NUM_TOKEN_CHOICES])
+    i32s(
+        vec![1; batch * NUM_TOKEN_CHOICES],
+        &[batch, NUM_TOKEN_CHOICES],
+    )
 }
 
 /// Unitree G1: `context_qpos`/`target_qpos` `(B, 4, 36)` (root xyz, quaternion XYZW, 29 joints).
@@ -111,16 +134,26 @@ pub fn soma_request(batch: usize, seed: u64, distance: f32) -> HashMap<String, N
     let (n_ric, n_rot) = ((joints - 1) * 3, joints * 6);
     let pose = n_ric + n_rot; // 267
     let mut rng = Rng::new(seed);
-    let (mut global_root, mut local_root, mut local_poses) = (vec![0f32; batch * 8 * 5], vec![0f32; batch * 8 * 4], vec![0f32; batch * 8 * pose]);
+    let (mut global_root, mut local_root, mut local_poses) = (
+        vec![0f32; batch * 8 * 5],
+        vec![0f32; batch * 8 * 4],
+        vec![0f32; batch * 8 * pose],
+    );
     for b in 0..batch {
         let speed = rng.uniform(0.5, 1.5);
         let heading = rng.uniform(-0.5, 0.5);
         let ric: Vec<f32> = (0..n_ric).map(|_| rng.normal(0.0, 0.3)).collect();
-        let rot: Vec<f32> = (0..n_rot).map(|k| [1.0, 0.0, 0.0, 0.0, 1.0, 0.0][k % 6] + rng.normal(0.0, 0.02)).collect();
+        let rot: Vec<f32> = (0..n_rot)
+            .map(|k| [1.0, 0.0, 0.0, 0.0, 1.0, 0.0][k % 6] + rng.normal(0.0, 0.02))
+            .collect();
         for t in 0..8 {
             let tf = t as f32;
             let g = &mut global_root[(b * 8 + t) * 5..(b * 8 + t + 1) * 5];
-            g[0] = if t < 4 { tf * speed / 30.0 } else { distance + (tf - 4.0) * speed / 30.0 };
+            g[0] = if t < 4 {
+                tf * speed / 30.0
+            } else {
+                distance + (tf - 4.0) * speed / 30.0
+            };
             g[1] = 0.95; // hip height (Y up)
             let h = if t < 4 { 0.0 } else { heading };
             g[3] = h.cos();
@@ -135,7 +168,10 @@ pub fn soma_request(batch: usize, seed: u64, distance: f32) -> HashMap<String, N
     }
     let (has, has_local) = masks(batch);
     HashMap::from([
-        ("global_root_values".into(), f32s(global_root, &[batch, 8, 5])),
+        (
+            "global_root_values".into(),
+            f32s(global_root, &[batch, 8, 5]),
+        ),
         ("has_global_root_values".into(), has.clone()),
         ("local_root_values".into(), f32s(local_root, &[batch, 8, 4])),
         ("has_local_root_values".into(), has_local),
@@ -207,8 +243,14 @@ mod tests {
             assert_eq!(keys, want);
             assert!(r.values().all(|a| a.check().is_ok() && a.shape[0] == 3));
         }
-        assert_eq!(request("soma", 1, 0).unwrap()["local_poses"].shape, vec![1, 8, 267]);
-        assert!(request("smoa", 1, 0).is_err(), "unknown names must be an error");
+        assert_eq!(
+            request("soma", 1, 0).unwrap()["local_poses"].shape,
+            vec![1, 8, 267]
+        );
+        assert!(
+            request("smoa", 1, 0).is_err(),
+            "unknown names must be an error"
+        );
         let sub = rows(&request("soma", 4, 2).unwrap(), 1, 3);
         assert!(sub.values().all(|a| a.check().is_ok() && a.shape[0] == 2));
     }

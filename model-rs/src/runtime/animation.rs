@@ -14,16 +14,28 @@ use super::contract::{FOOT_CONTACT_COUNT, ROOT_COORDINATE_COUNT};
 use super::math::*;
 
 /// The frame at a time, the next frame, and the blend toward it; both clamped to the clip.
-pub fn frame_index_from_time(time: f32, sample_rate: f32, num_frames: usize) -> (usize, usize, f32) {
+pub fn frame_index_from_time(
+    time: f32,
+    sample_rate: f32,
+    num_frames: usize,
+) -> (usize, usize, f32) {
     frame_index_at(time as f64, sample_rate, num_frames)
 }
 
 /// [`frame_index_from_time`] for an `f64` time (the players' clock).
-pub(crate) fn frame_index_at(time: f64, sample_rate: f32, num_frames: usize) -> (usize, usize, f32) {
+pub(crate) fn frame_index_at(
+    time: f64,
+    sample_rate: f32,
+    num_frames: usize,
+) -> (usize, usize, f32) {
     let last = num_frames.saturating_sub(1);
     let fractional = time * sample_rate as f64;
     let frame = (fractional.floor().max(0.0) as usize).min(last);
-    let blend = if frame < last { (fractional - frame as f64).clamp(0.0, 1.0) as f32 } else { 0.0 };
+    let blend = if frame < last {
+        (fractional - frame as f64).clamp(0.0, 1.0) as f32
+    } else {
+        0.0
+    };
     (frame, (frame + 1).min(last), blend)
 }
 
@@ -56,15 +68,28 @@ pub struct Skeleton {
 }
 
 impl Skeleton {
-    pub fn new(joint_names: Vec<String>, parent_indices: Vec<i32>, reference_local_transforms: Vec<Transform>) -> Result<Self> {
+    pub fn new(
+        joint_names: Vec<String>,
+        parent_indices: Vec<i32>,
+        reference_local_transforms: Vec<Transform>,
+    ) -> Result<Self> {
         if joint_names.is_empty() {
             bail!("a skeleton needs at least one joint");
         }
-        if parent_indices.len() != joint_names.len() || reference_local_transforms.len() != joint_names.len() {
-            bail!("expected {} parent indices and local transforms", joint_names.len());
+        if parent_indices.len() != joint_names.len()
+            || reference_local_transforms.len() != joint_names.len()
+        {
+            bail!(
+                "expected {} parent indices and local transforms",
+                joint_names.len()
+            );
         }
         for (j, &p) in parent_indices.iter().enumerate() {
-            let ok = if j == 0 { p < 0 } else { p >= 0 && (p as usize) < j };
+            let ok = if j == 0 {
+                p < 0
+            } else {
+                p >= 0 && (p as usize) < j
+            };
             if !ok {
                 bail!(
                     "joint {j} ({:?}) has parent index {p}: joint 0 must be the only root (parent < 0) and every other joint's parent must come before it",
@@ -72,7 +97,11 @@ impl Skeleton {
                 );
             }
         }
-        Ok(Skeleton { joint_names, parent_indices, reference_local_transforms })
+        Ok(Skeleton {
+            joint_names,
+            parent_indices,
+            reference_local_transforms,
+        })
     }
     pub fn num_joints(&self) -> usize {
         self.joint_names.len()
@@ -112,7 +141,12 @@ impl Skeleton {
         compute_world_poses(local, &self.parent_indices, root)
     }
     /// The same into `world`, reusing its allocation.
-    pub fn compute_world_transforms_into(&self, local: &[Transform], root: Transform, world: &mut Vec<Transform>) {
+    pub fn compute_world_transforms_into(
+        &self,
+        local: &[Transform],
+        root: Transform,
+        world: &mut Vec<Transform>,
+    ) {
         compute_world_poses_into(local, &self.parent_indices, root, world)
     }
 }
@@ -145,7 +179,12 @@ pub trait MotionBuffer {
     /// The pose at an `f64` time (the players' clock), root moved by `root_offset`.
     fn sample_at(&self, time: f64, root_offset: Transform) -> Result<Vec<Self::Elem>>;
     /// The same into `out` (`pose_len` values).
-    fn sample_into_at(&self, time: f64, root_offset: Transform, out: &mut [Self::Elem]) -> Result<()>;
+    fn sample_into_at(
+        &self,
+        time: f64,
+        root_offset: Transform,
+        out: &mut [Self::Elem],
+    ) -> Result<()>;
     fn foot_contacts_at(&self, time: f64) -> Result<FootContacts>;
 }
 
@@ -163,7 +202,13 @@ pub struct AnimationBuffer {
 }
 
 impl AnimationBuffer {
-    pub fn new(skeleton: Arc<Skeleton>, sample_rate: f32, poses: Vec<Transform>, num_frames: Option<usize>, foot_contacts: Option<Vec<FootContacts>>) -> Result<Self> {
+    pub fn new(
+        skeleton: Arc<Skeleton>,
+        sample_rate: f32,
+        poses: Vec<Transform>,
+        num_frames: Option<usize>,
+        foot_contacts: Option<Vec<FootContacts>>,
+    ) -> Result<Self> {
         check_sample_rate(sample_rate)?;
         let j = skeleton.num_joints();
         if poses.len() % j != 0 {
@@ -175,7 +220,13 @@ impl AnimationBuffer {
         }
         let num_frames = num_frames.unwrap_or(capacity);
         check_num_frames(num_frames, capacity)?;
-        Ok(AnimationBuffer { skeleton, sample_rate, poses, num_frames, foot_contacts })
+        Ok(AnimationBuffer {
+            skeleton,
+            sample_rate,
+            poses,
+            num_frames,
+            foot_contacts,
+        })
     }
     pub fn skeleton(&self) -> &Arc<Skeleton> {
         &self.skeleton
@@ -228,11 +279,21 @@ impl AnimationBuffer {
         self.sample_at(time as f64, root_offset)
     }
     /// The same into `out` (one transform per joint), without allocating.
-    pub fn sample_into(&self, time: f32, root_offset: Transform, out: &mut [Transform]) -> Result<()> {
+    pub fn sample_into(
+        &self,
+        time: f32,
+        root_offset: Transform,
+        out: &mut [Transform],
+    ) -> Result<()> {
         self.sample_into_at(time as f64, root_offset, out)
     }
     pub fn sample_foot_contacts(&self, time: f32) -> Result<FootContacts> {
-        sample_foot_contacts(self.foot_contacts.as_deref(), self.num_frames, self.sample_rate, time as f64)
+        sample_foot_contacts(
+            self.foot_contacts.as_deref(),
+            self.num_frames,
+            self.sample_rate,
+            time as f64,
+        )
     }
     /// A copy of the frames in use (and their foot contacts).
     pub fn copy(&self) -> AnimationBuffer {
@@ -242,7 +303,10 @@ impl AnimationBuffer {
             sample_rate: self.sample_rate,
             poses: self.poses[..self.num_frames * j].to_vec(),
             num_frames: self.num_frames,
-            foot_contacts: self.foot_contacts.as_ref().map(|c| c[..self.num_frames].to_vec()),
+            foot_contacts: self
+                .foot_contacts
+                .as_ref()
+                .map(|c| c[..self.num_frames].to_vec()),
         }
     }
     /// Adjust the frames in use so the first and last poses match (the correction grows linearly).
@@ -253,7 +317,9 @@ impl AnimationBuffer {
         let last = self.num_frames - 1;
         let (first, end) = (self.frame(0).to_vec(), self.frame(last).to_vec());
         let root_delta = compute_root_endpoint_delta(end[0], first[0]);
-        let deltas: Vec<Transform> = (1..first.len()).map(|j| compute_delta_transform(end[j], first[j])).collect();
+        let deltas: Vec<Transform> = (1..first.len())
+            .map(|j| compute_delta_transform(end[j], first[j]))
+            .collect();
         for frame in 0..self.num_frames {
             let w = frame as f32 / last as f32;
             let pose = self.frame_mut(frame);
@@ -285,14 +351,27 @@ impl MotionBuffer for AnimationBuffer {
     fn sample_at(&self, time: f64, root_offset: Transform) -> Result<Vec<Transform>> {
         let (f, n, b) = sample_frames(time, self.sample_rate, self.num_frames)?;
         let (a, c) = (self.frame(f), self.frame(n));
-        let mut pose: Vec<Transform> = a.iter().zip(c).map(|(x, y)| blend_transform(*x, *y, b)).collect();
+        let mut pose: Vec<Transform> = a
+            .iter()
+            .zip(c)
+            .map(|(x, y)| blend_transform(*x, *y, b))
+            .collect();
         pose[0] = root_offset * pose[0];
         Ok(pose)
     }
-    fn sample_into_at(&self, time: f64, root_offset: Transform, out: &mut [Transform]) -> Result<()> {
+    fn sample_into_at(
+        &self,
+        time: f64,
+        root_offset: Transform,
+        out: &mut [Transform],
+    ) -> Result<()> {
         let (f, n, b) = sample_frames(time, self.sample_rate, self.num_frames)?;
         if out.len() != self.skeleton.num_joints() {
-            bail!("the output pose must hold {} transforms, got {}", self.skeleton.num_joints(), out.len());
+            bail!(
+                "the output pose must hold {} transforms, got {}",
+                self.skeleton.num_joints(),
+                out.len()
+            );
         }
         let (a, c) = (self.frame(f), self.frame(n));
         for ((o, x), y) in out.iter_mut().zip(a).zip(c) {
@@ -302,17 +381,30 @@ impl MotionBuffer for AnimationBuffer {
         Ok(())
     }
     fn foot_contacts_at(&self, time: f64) -> Result<FootContacts> {
-        sample_foot_contacts(self.foot_contacts.as_deref(), self.num_frames, self.sample_rate, time)
+        sample_foot_contacts(
+            self.foot_contacts.as_deref(),
+            self.num_frames,
+            self.sample_rate,
+            time,
+        )
     }
 }
 
 /// Remap an animation to another skeleton by joint name; missing joints keep its reference pose.
-pub fn create_animation_buffer_for_skeleton(animation: &AnimationBuffer, skeleton: Arc<Skeleton>) -> AnimationBuffer {
+pub fn create_animation_buffer_for_skeleton(
+    animation: &AnimationBuffer,
+    skeleton: Arc<Skeleton>,
+) -> AnimationBuffer {
     if Arc::ptr_eq(&animation.skeleton, &skeleton) {
         return animation.clone();
     }
     let j = skeleton.num_joints();
-    let mapping: Vec<Option<usize>> = animation.skeleton.joint_names().iter().map(|n| skeleton.joint_index(n)).collect();
+    let mapping: Vec<Option<usize>> = animation
+        .skeleton
+        .joint_names()
+        .iter()
+        .map(|n| skeleton.joint_index(n))
+        .collect();
     let mut poses = Vec::with_capacity(animation.num_frames * j);
     for frame in 0..animation.num_frames {
         let start = poses.len();
@@ -323,12 +415,21 @@ pub fn create_animation_buffer_for_skeleton(animation: &AnimationBuffer, skeleto
             }
         }
     }
-    AnimationBuffer { skeleton, sample_rate: animation.sample_rate, poses, num_frames: animation.num_frames, foot_contacts: None }
+    AnimationBuffer {
+        skeleton,
+        sample_rate: animation.sample_rate,
+        poses,
+        num_frames: animation.num_frames,
+        foot_contacts: None,
+    }
 }
 
 /// Root transform of joint coordinates, with a normalized rotation.
 pub fn read_root(q: &[f32]) -> Transform {
-    Transform::new(Vec3([q[0], q[1], q[2]]), quat_normalize([q[3], q[4], q[5], q[6]]))
+    Transform::new(
+        Vec3([q[0], q[1], q[2]]),
+        quat_normalize([q[3], q[4], q[5], q[6]]),
+    )
 }
 
 /// Write a root transform (rotation normalized) into joint coordinates.
@@ -365,7 +466,13 @@ pub struct DofAnimationBuffer {
 }
 
 impl DofAnimationBuffer {
-    pub fn new(joint_names: Vec<String>, sample_rate: f32, poses: Vec<f32>, num_frames: Option<usize>, foot_contacts: Option<Vec<FootContacts>>) -> Result<Self> {
+    pub fn new(
+        joint_names: Vec<String>,
+        sample_rate: f32,
+        poses: Vec<f32>,
+        num_frames: Option<usize>,
+        foot_contacts: Option<Vec<FootContacts>>,
+    ) -> Result<Self> {
         check_sample_rate(sample_rate)?;
         let nc = ROOT_COORDINATE_COUNT + joint_names.len();
         if poses.len() % nc != 0 {
@@ -377,7 +484,13 @@ impl DofAnimationBuffer {
         }
         let num_frames = num_frames.unwrap_or(capacity);
         check_num_frames(num_frames, capacity)?;
-        Ok(DofAnimationBuffer { joint_names, sample_rate, poses, num_frames, foot_contacts })
+        Ok(DofAnimationBuffer {
+            joint_names,
+            sample_rate,
+            poses,
+            num_frames,
+            foot_contacts,
+        })
     }
     pub fn joint_names(&self) -> &[String] {
         &self.joint_names
@@ -427,7 +540,9 @@ impl DofAnimationBuffer {
         &mut self.poses[i * nc..(i + 1) * nc]
     }
     pub fn root_transforms(&self) -> Vec<Transform> {
-        (0..self.num_frames).map(|i| read_root(self.frame(i))).collect()
+        (0..self.num_frames)
+            .map(|i| read_root(self.frame(i)))
+            .collect()
     }
     /// Joint coordinates at a time; angles lerp (also across +-pi), the root slerps.
     pub fn sample(&self, time: f32, root_offset: Transform) -> Result<Vec<f32>> {
@@ -438,7 +553,12 @@ impl DofAnimationBuffer {
         self.sample_into_at(time as f64, root_offset, out)
     }
     pub fn sample_foot_contacts(&self, time: f32) -> Result<FootContacts> {
-        sample_foot_contacts(self.foot_contacts.as_deref(), self.num_frames, self.sample_rate, time as f64)
+        sample_foot_contacts(
+            self.foot_contacts.as_deref(),
+            self.num_frames,
+            self.sample_rate,
+            time as f64,
+        )
     }
     pub fn copy(&self) -> DofAnimationBuffer {
         let nc = self.num_coordinates();
@@ -447,7 +567,10 @@ impl DofAnimationBuffer {
             sample_rate: self.sample_rate,
             poses: self.poses[..self.num_frames * nc].to_vec(),
             num_frames: self.num_frames,
-            foot_contacts: self.foot_contacts.as_ref().map(|c| c[..self.num_frames].to_vec()),
+            foot_contacts: self
+                .foot_contacts
+                .as_ref()
+                .map(|c| c[..self.num_frames].to_vec()),
         }
     }
     pub fn make_loopable(&mut self) {
@@ -460,7 +583,10 @@ impl DofAnimationBuffer {
         for frame in 0..self.num_frames {
             let w = frame as f32 / last as f32;
             let q = self.frame_mut(frame);
-            write_root(apply_root_endpoint_correction(read_root(q), Transform::IDENTITY, root_delta, w), q);
+            write_root(
+                apply_root_endpoint_correction(read_root(q), Transform::IDENTITY, root_delta, w),
+                q,
+            );
             for c in ROOT_COORDINATE_COUNT..q.len() {
                 q[c] += (first[c] - end[c]) * w;
             }
@@ -489,25 +615,44 @@ impl MotionBuffer for DofAnimationBuffer {
         let (f, n, b) = sample_frames(time, self.sample_rate, self.num_frames)?;
         let (a, c) = (self.frame(f), self.frame(n));
         let mut out: Vec<f32> = a.iter().zip(c).map(|(x, y)| x + (y - x) * b).collect();
-        write_root(root_offset * blend_transform(read_root(a), read_root(c), b), &mut out);
+        write_root(
+            root_offset * blend_transform(read_root(a), read_root(c), b),
+            &mut out,
+        );
         Ok(out)
     }
     fn sample_into_at(&self, time: f64, root_offset: Transform, out: &mut [f32]) -> Result<()> {
         let (f, n, b) = sample_frames(time, self.sample_rate, self.num_frames)?;
         if out.len() != self.num_coordinates() {
-            bail!("the output pose must hold {} coordinates, got {}", self.num_coordinates(), out.len());
+            bail!(
+                "the output pose must hold {} coordinates, got {}",
+                self.num_coordinates(),
+                out.len()
+            );
         }
         let root = blend_joint_coordinates(self.frame(f), self.frame(n), b, out);
         write_root(root_offset * root, out);
         Ok(())
     }
     fn foot_contacts_at(&self, time: f64) -> Result<FootContacts> {
-        sample_foot_contacts(self.foot_contacts.as_deref(), self.num_frames, self.sample_rate, time)
+        sample_foot_contacts(
+            self.foot_contacts.as_deref(),
+            self.num_frames,
+            self.sample_rate,
+            time,
+        )
     }
 }
 
-fn sample_foot_contacts(contacts: Option<&[FootContacts]>, num_frames: usize, sample_rate: f32, time: f64) -> Result<FootContacts> {
-    let Some(c) = contacts else { bail!("cannot sample foot contacts from an animation buffer that has none") };
+fn sample_foot_contacts(
+    contacts: Option<&[FootContacts]>,
+    num_frames: usize,
+    sample_rate: f32,
+    time: f64,
+) -> Result<FootContacts> {
+    let Some(c) = contacts else {
+        bail!("cannot sample foot contacts from an animation buffer that has none")
+    };
     let (f, n, b) = sample_frames(time, sample_rate, num_frames)?;
     Ok(lerp_contacts(c[f], c[n], b))
 }

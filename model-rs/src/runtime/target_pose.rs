@@ -39,7 +39,12 @@ pub struct TargetPoseInferenceParams {
 
 impl TargetPoseInferenceParams {
     pub fn new(transition_early_by_frames: usize, num_poses_to_use: usize) -> Self {
-        TargetPoseInferenceParams { transition_early_by_frames, num_poses_to_use, ik_pin_mask: ik_pin::NONE, allowed_token_counts: None }
+        TargetPoseInferenceParams {
+            transition_early_by_frames,
+            num_poses_to_use,
+            ik_pin_mask: ik_pin::NONE,
+            allowed_token_counts: None,
+        }
     }
 }
 
@@ -54,36 +59,87 @@ pub struct TwoBoneIkChainConfig {
 }
 
 impl TwoBoneIkChainConfig {
-    pub fn from_joint_names(pin: u32, skeleton: &Skeleton, root: &str, mid: &str, tip: &str, hint: Vec3) -> Result<Self> {
-        let find = |n: &str| skeleton.joint_index(n).ok_or_else(|| anyhow::anyhow!("IK chain joint {n:?} is missing from the skeleton"));
+    pub fn from_joint_names(
+        pin: u32,
+        skeleton: &Skeleton,
+        root: &str,
+        mid: &str,
+        tip: &str,
+        hint: Vec3,
+    ) -> Result<Self> {
+        let find = |n: &str| {
+            skeleton
+                .joint_index(n)
+                .ok_or_else(|| anyhow::anyhow!("IK chain joint {n:?} is missing from the skeleton"))
+        };
         if !SINGLE_PINS.contains(&pin) {
             bail!("pin must identify exactly one supported IK pin");
         }
-        Ok(TwoBoneIkChainConfig { pin, root_index: find(root)?, mid_index: find(mid)?, tip_index: find(tip)?, hint_offset_local: hint })
+        Ok(TwoBoneIkChainConfig {
+            pin,
+            root_index: find(root)?,
+            mid_index: find(mid)?,
+            tip_index: find(tip)?,
+            hint_offset_local: hint,
+        })
     }
 }
 
 /// The SOMA arm and leg chains with their bend hints.
 pub fn create_soma_target_pose_ik_rig(skeleton: &Skeleton) -> Result<Vec<TwoBoneIkChainConfig>> {
     [
-        (ik_pin::LEFT_HAND, "LeftArm", "LeftForeArm", "LeftHand", -0.25),
-        (ik_pin::RIGHT_HAND, "RightArm", "RightForeArm", "RightHand", 0.25),
+        (
+            ik_pin::LEFT_HAND,
+            "LeftArm",
+            "LeftForeArm",
+            "LeftHand",
+            -0.25,
+        ),
+        (
+            ik_pin::RIGHT_HAND,
+            "RightArm",
+            "RightForeArm",
+            "RightHand",
+            0.25,
+        ),
         (ik_pin::LEFT_FOOT, "LeftLeg", "LeftShin", "LeftFoot", -0.25),
-        (ik_pin::RIGHT_FOOT, "RightLeg", "RightShin", "RightFoot", 0.25),
+        (
+            ik_pin::RIGHT_FOOT,
+            "RightLeg",
+            "RightShin",
+            "RightFoot",
+            0.25,
+        ),
     ]
     .into_iter()
-    .map(|(pin, r, m, t, y)| TwoBoneIkChainConfig::from_joint_names(pin, skeleton, r, m, t, Vec3::new(0.0, y, 0.0)))
+    .map(|(pin, r, m, t, y)| {
+        TwoBoneIkChainConfig::from_joint_names(pin, skeleton, r, m, t, Vec3::new(0.0, y, 0.0))
+    })
     .collect()
 }
 
 const EPSILON: f32 = 1e-3;
-const SINGLE_PINS: [u32; 4] = [ik_pin::LEFT_HAND, ik_pin::RIGHT_HAND, ik_pin::LEFT_FOOT, ik_pin::RIGHT_FOOT];
+const SINGLE_PINS: [u32; 4] = [
+    ik_pin::LEFT_HAND,
+    ik_pin::RIGHT_HAND,
+    ik_pin::LEFT_FOOT,
+    ik_pin::RIGHT_FOOT,
+];
 
 /// Solved world transforms of the chain start, middle joint and tip, so the tip reaches `t_world`.
 /// `weight` blends from the input pose (0) to the solved pose (1); with `use_hint` the chain bends
 /// toward `hint_world`.
 #[allow(clippy::too_many_arguments)]
-pub fn solve_two_bone_ik(weight: f32, a_parent: Transform, a: Transform, b: Transform, c: Transform, t_world: Transform, use_hint: bool, hint_world: Vec3) -> (Transform, Transform, Transform) {
+pub fn solve_two_bone_ik(
+    weight: f32,
+    a_parent: Transform,
+    a: Transform,
+    b: Transform,
+    c: Transform,
+    t_world: Transform,
+    use_hint: bool,
+    hint_world: Vec3,
+) -> (Transform, Transform, Transform) {
     let weight = weight.clamp(0.0, 1.0);
     let (pa, pb, pc) = (a.p, b.p, c.p);
     let t = pc.lerp(t_world.p, weight);
@@ -91,9 +147,18 @@ pub fn solve_two_bone_ik(weight: f32, a_parent: Transform, a: Transform, b: Tran
     let l_cb = (pb - pc).length();
     // min(max(..)) as in Python, not clamp: a degenerate chain or a NaN pose must not panic.
     let l_at = (t - pa).length().max(EPSILON).min(l_ab + l_cb - EPSILON);
-    let axis = if use_hint { (pc - pa).cross(hint_world - pa) } else { (pc - pa).cross(pb - pa) }.normalize();
-    let ac_ab_0 = axis.dot((pc - pa).cross(pb - pa)).atan2((pc - pa).dot(pb - pa));
-    let ba_bc_0 = axis.dot((pa - pb).cross(pc - pb)).atan2((pa - pb).dot(pc - pb));
+    let axis = if use_hint {
+        (pc - pa).cross(hint_world - pa)
+    } else {
+        (pc - pa).cross(pb - pa)
+    }
+    .normalize();
+    let ac_ab_0 = axis
+        .dot((pc - pa).cross(pb - pa))
+        .atan2((pc - pa).dot(pb - pa));
+    let ba_bc_0 = axis
+        .dot((pa - pb).cross(pc - pb))
+        .atan2((pa - pb).dot(pc - pb));
     let acos = |x: f32| x.clamp(-1.0, 1.0).acos();
     let ac_ab_1 = acos((l_ab * l_ab + l_at * l_at - l_cb * l_cb) / (2.0 * l_ab * l_at));
     let ba_bc_1 = acos((l_ab * l_ab + l_cb * l_cb - l_at * l_at) / (2.0 * l_ab * l_cb));
@@ -113,7 +178,10 @@ pub fn solve_two_bone_ik(weight: f32, a_parent: Transform, a: Transform, b: Tran
     (
         Transform::new(a_world.p, quat_normalize(a_world.q)),
         Transform::new(b_world.p, quat_normalize(b_world.q)),
-        Transform::new(c_world.p, quat_normalize(quat_slerp(c_world.q, t_world.q, weight))),
+        Transform::new(
+            c_world.p,
+            quat_normalize(quat_slerp(c_world.q, t_world.q, weight)),
+        ),
     )
 }
 
@@ -140,12 +208,22 @@ impl TargetPoseIkCorrector {
             if c.root_index >= n || c.mid_index >= n || c.tip_index >= n {
                 bail!("IK chain joint indices must be below {n}");
             }
-            if skeleton.joint_parent(c.mid_index) != c.root_index as i32 || skeleton.joint_parent(c.tip_index) != c.mid_index as i32 {
-                bail!("an IK chain's mid joint must be a child of its start, and its tip a child of its mid joint");
+            if skeleton.joint_parent(c.mid_index) != c.root_index as i32
+                || skeleton.joint_parent(c.tip_index) != c.mid_index as i32
+            {
+                bail!(
+                    "an IK chain's mid joint must be a child of its start, and its tip a child of its mid joint"
+                );
             }
         }
         let pinned = vec![Transform::IDENTITY; chains.len()];
-        Ok(TargetPoseIkCorrector { skeleton: skeleton.clone(), chains, pin_mask: ik_pin::NONE, pinned, world: Vec::with_capacity(n) })
+        Ok(TargetPoseIkCorrector {
+            skeleton: skeleton.clone(),
+            chains,
+            pin_mask: ik_pin::NONE,
+            pinned,
+            world: Vec::with_capacity(n),
+        })
     }
     pub fn pin_mask(&self) -> u32 {
         self.pin_mask
@@ -157,7 +235,11 @@ impl TargetPoseIkCorrector {
             return Ok(());
         }
         self.check(target_pose)?;
-        self.skeleton.compute_world_transforms_into(target_pose, Transform::IDENTITY, &mut self.world);
+        self.skeleton.compute_world_transforms_into(
+            target_pose,
+            Transform::IDENTITY,
+            &mut self.world,
+        );
         for (i, c) in self.chains.iter().enumerate() {
             self.pinned[i] = self.world[c.tip_index];
         }
@@ -171,17 +253,31 @@ impl TargetPoseIkCorrector {
             return Ok(());
         }
         self.check(pose)?;
-        self.skeleton.compute_world_transforms_into(pose, Transform::IDENTITY, &mut self.world);
+        self.skeleton
+            .compute_world_transforms_into(pose, Transform::IDENTITY, &mut self.world);
         let world = &self.world;
         for (i, c) in self.chains.iter().enumerate() {
             if self.pin_mask & c.pin == 0 {
                 continue;
             }
             let parent = self.skeleton.parent_indices()[c.root_index];
-            let parent_world = if parent >= 0 { world[parent as usize] } else { Transform::IDENTITY };
+            let parent_world = if parent >= 0 {
+                world[parent as usize]
+            } else {
+                Transform::IDENTITY
+            };
             let mid = world[c.mid_index];
             let hint = mid.point(c.hint_offset_local);
-            let (ra, rb, rc) = solve_two_bone_ik(weight, parent_world, world[c.root_index], mid, world[c.tip_index], self.pinned[i], true, hint);
+            let (ra, rb, rc) = solve_two_bone_ik(
+                weight,
+                parent_world,
+                world[c.root_index],
+                mid,
+                world[c.tip_index],
+                self.pinned[i],
+                true,
+                hint,
+            );
             pose[c.root_index] = parent_world.inverse() * ra;
             pose[c.mid_index] = ra.inverse() * rb;
             pose[c.tip_index] = rb.inverse() * rc;
@@ -202,7 +298,11 @@ impl TargetPoseIkCorrector {
 fn ground_speed_scale(start: Vec3, end: Vec3, pose_count: usize, desired_speed: f32) -> f32 {
     let v = (end - start) * (MODEL_SAMPLE_RATE / (pose_count - 1) as f32);
     let speed = (v.x() * v.x() + v.y() * v.y()).sqrt();
-    if speed <= 1.0e-6 { 1.0 } else { desired_speed / speed }
+    if speed <= 1.0e-6 {
+        1.0
+    } else {
+        desired_speed / speed
+    }
 }
 
 fn check_speed(desired_speed: f32) -> Result<()> {
@@ -213,23 +313,39 @@ fn check_speed(desired_speed: f32) -> Result<()> {
 }
 
 /// Scale the root's ground motion of 30 Hz target poses (at least two) to a mean speed, in place.
-pub fn adjust_target_pose_speed(target_poses: &mut [Vec<Transform>], desired_speed: f32) -> Result<()> {
+pub fn adjust_target_pose_speed(
+    target_poses: &mut [Vec<Transform>],
+    desired_speed: f32,
+) -> Result<()> {
     if target_poses.len() < 2 || target_poses.iter().any(|p| p.is_empty()) {
         bail!("target_poses must contain at least two poses, each with its root");
     }
     check_speed(desired_speed)?;
     let start = target_poses[0][0].p;
-    let scale = ground_speed_scale(start, target_poses[target_poses.len() - 1][0].p, target_poses.len(), desired_speed);
+    let scale = ground_speed_scale(
+        start,
+        target_poses[target_poses.len() - 1][0].p,
+        target_poses.len(),
+        desired_speed,
+    );
     for pose in target_poses.iter_mut().skip(1) {
         let p = pose[0].p;
-        pose[0].p = Vec3::new(start.x() + (p.x() - start.x()) * scale, start.y() + (p.y() - start.y()) * scale, p.z());
+        pose[0].p = Vec3::new(
+            start.x() + (p.x() - start.x()) * scale,
+            start.y() + (p.y() - start.y()) * scale,
+            p.z(),
+        );
     }
     Ok(())
 }
 
 /// The same for joint coordinates; height, rotation and angles are kept.
 pub fn adjust_target_dof_speed(target_joint_q: &mut [Vec<f32>], desired_speed: f32) -> Result<()> {
-    if target_joint_q.len() < 2 || target_joint_q.iter().any(|q| q.len() < ROOT_COORDINATE_COUNT) {
+    if target_joint_q.len() < 2
+        || target_joint_q
+            .iter()
+            .any(|q| q.len() < ROOT_COORDINATE_COUNT)
+    {
         bail!("target_joint_q must contain at least two poses with root XYZ and XYZW values");
     }
     check_speed(desired_speed)?;
@@ -245,11 +361,18 @@ pub fn adjust_target_dof_speed(target_joint_q: &mut [Vec<f32>], desired_speed: f
 
 fn ground_placement(ground_position: Vec3, facing_direction: Vec3) -> Transform {
     let yaw = facing_direction.y().atan2(facing_direction.x());
-    Transform::new(ground_position, quat_from_axis_angle(Vec3::new(0.0, 0.0, 1.0), yaw))
+    Transform::new(
+        ground_position,
+        quat_from_axis_angle(Vec3::new(0.0, 0.0, 1.0), yaw),
+    )
 }
 
 /// Move the roots of local poses to a ground position, turned to face a direction (Z up).
-pub fn place_target_poses(ground_position: Vec3, facing_direction: Vec3, blended_poses: &[Vec<Transform>]) -> Vec<Vec<Transform>> {
+pub fn place_target_poses(
+    ground_position: Vec3,
+    facing_direction: Vec3,
+    blended_poses: &[Vec<Transform>],
+) -> Vec<Vec<Transform>> {
     let placement = ground_placement(ground_position, facing_direction);
     blended_poses
         .iter()
@@ -262,7 +385,11 @@ pub fn place_target_poses(ground_position: Vec3, facing_direction: Vec3, blended
 }
 
 /// The same for joint coordinates; the joint angles are kept.
-pub fn place_target_dof(ground_position: Vec3, facing_direction: Vec3, blended_joint_q: &[Vec<f32>]) -> Vec<Vec<f32>> {
+pub fn place_target_dof(
+    ground_position: Vec3,
+    facing_direction: Vec3,
+    blended_joint_q: &[Vec<f32>],
+) -> Vec<Vec<f32>> {
     let placement = ground_placement(ground_position, facing_direction);
     blended_joint_q
         .iter()

@@ -15,7 +15,8 @@ use mlx_rs::transforms::compile::compile;
 use mlx_rs::{Array, Dtype};
 
 use crate::config::{
-    CONTEXT_AND_TARGET, G1_QPOS_DIM, Kind, MAX_TOKENS, MIN_TOKENS, ModelSpec, NUM_TOKEN_CHOICES, Precision, get_spec, is_mask_input,
+    CONTEXT_AND_TARGET, G1_QPOS_DIM, Kind, MAX_TOKENS, MIN_TOKENS, ModelSpec, NUM_TOKEN_CHOICES,
+    Precision, get_spec, is_mask_input,
 };
 // The ONNX names moved to `config`; re-exported here for existing imports.
 pub use crate::config::{G1_INPUTS, G1_OUTPUTS, SOMA_INPUTS, SOMA_OUTPUTS};
@@ -29,7 +30,11 @@ use crate::weights::{Loaded, Weights, read_checkpoints, read_converted};
 
 enum Rig {
     G1(G1Rig),
-    Soma { retarget: SomaRetarget, local_rot: (i32, i32), global_rot: (i32, i32) },
+    Soma {
+        retarget: SomaRetarget,
+        local_rot: (i32, i32),
+        global_rot: (i32, i32),
+    },
 }
 
 pub struct MotionBricks {
@@ -46,7 +51,10 @@ pub struct MotionBricks {
 /// [`MotionBricks::load`] with [`Precision::Int8`]).
 pub fn parse_dtype(name: &str) -> Result<Dtype> {
     let precision: Precision = name.parse()?;
-    anyhow::ensure!(!precision.is_quantized(), "unsupported dtype {name}; load INT8 with MotionBricks::load");
+    anyhow::ensure!(
+        !precision.is_quantized(),
+        "unsupported dtype {name}; load INT8 with MotionBricks::load"
+    );
     Ok(precision.compute_dtype())
 }
 
@@ -85,7 +93,8 @@ impl MotionBricks {
 
     fn build(spec: ModelSpec, loaded: Loaded, dtype: Dtype) -> Result<Self> {
         let rep = MotionRepresentation::new(spec.num_joints, &loaded.mean, &loaded.std)?;
-        let rig_asset = load_npz_bytes(spec.rig_asset()).context("reading the embedded rig asset")?;
+        let rig_asset =
+            load_npz_bytes(spec.rig_asset()).context("reading the embedded rig asset")?;
         let rig = match spec.kind {
             Kind::UnitreeG1 => Rig::G1(G1Rig::new(
                 &rig_asset,
@@ -110,7 +119,13 @@ impl MotionBricks {
         // Materialize the dtype casts once, so they are not part of every generation.
         let params = weights.into_used();
         mlx_rs::transforms::eval(params.iter())?;
-        Ok(MotionBricks { spec, core, rig, num_inference_steps: 1, quantization: None })
+        Ok(MotionBricks {
+            spec,
+            core,
+            rig,
+            num_inference_steps: 1,
+            quantization: None,
+        })
     }
 
     /// Affine-quantize the transformer projections of the pose and root networks, like the Python
@@ -120,11 +135,22 @@ impl MotionBricks {
             anyhow::bail!("the model is already quantized ({b} bits, groups of {g})");
         }
         let core = &mut self.core;
-        for t in [&mut core.pose.transformer, &mut core.root.shared, &mut core.root.root_token] {
+        for t in [
+            &mut core.pose.transformer,
+            &mut core.root.shared,
+            &mut core.root.root_token,
+        ] {
             t.quantize(group_size, bits)?;
         }
         // Evaluate the quantized weights once, so compiled calls don't recompute them.
-        let params: Vec<&Array> = [&core.pose.transformer, &core.root.shared, &core.root.root_token].iter().flat_map(|t| t.parameters()).collect();
+        let params: Vec<&Array> = [
+            &core.pose.transformer,
+            &core.root.shared,
+            &core.root.root_token,
+        ]
+        .iter()
+        .flat_map(|t| t.parameters())
+        .collect();
         mlx_rs::transforms::eval(params)?;
         self.quantization = Some((bits, group_size));
         Ok(())
@@ -158,20 +184,36 @@ impl MotionBricks {
     fn check_inputs(&self, inputs: &[Array], num_tokens: Option<&Array>) -> R<()> {
         let names = self.input_names();
         if inputs.len() != names.len() {
-            return Err(invalid(format!("{} expects {} inputs ({}), got {}", self.spec.name, names.len(), names.join(", "), inputs.len())));
+            return Err(invalid(format!(
+                "{} expects {} inputs ({}), got {}",
+                self.spec.name,
+                names.len(),
+                names.join(", "),
+                inputs.len()
+            )));
         }
         if self.num_inference_steps == 0 {
             return Err(invalid("num_inference_steps must be at least 1".into()));
         }
-        let b = inputs[0].shape().first().copied().ok_or_else(|| invalid(format!("{} must have a batch axis", names[0])))?;
+        let b = inputs[0]
+            .shape()
+            .first()
+            .copied()
+            .ok_or_else(|| invalid(format!("{} must have a batch axis", names[0])))?;
         for (name, x) in names.iter().zip(inputs) {
             let want = self.input_shape(name, b);
             if x.shape() != want.as_slice() {
-                return Err(invalid(format!("input {name} has shape {:?}; expected {want:?}", x.shape())));
+                return Err(invalid(format!(
+                    "input {name} has shape {:?}; expected {want:?}",
+                    x.shape()
+                )));
             }
         }
         match num_tokens {
-            Some(n) if n.shape() != [b] => Err(invalid(format!("num_tokens has shape {:?}; expected [{b}]", n.shape()))),
+            Some(n) if n.shape() != [b] => Err(invalid(format!(
+                "num_tokens has shape {:?}; expected [{b}]",
+                n.shape()
+            ))),
             _ => Ok(()),
         }
     }
@@ -194,13 +236,35 @@ impl MotionBricks {
                     return Err(invalid("G1 expects 6 inputs".into()));
                 };
                 let (global_root, local_root, local_poses) = rig.preprocess(context, target)?;
-                let (pred, num_tokens) =
-                    self.core.predict_with(&global_root, has_g, &local_root, has_l, &local_poses, has_p, allowed, steps, num_tokens)?;
+                let (pred, num_tokens) = self.core.predict_with(
+                    &global_root,
+                    has_g,
+                    &local_root,
+                    has_l,
+                    &local_poses,
+                    has_p,
+                    allowed,
+                    steps,
+                    num_tokens,
+                )?;
                 let (qpos, contacts) = rig.postprocess(&pred)?;
                 Ok(vec![qpos, num_tokens, contacts])
             }
-            Rig::Soma { retarget, local_rot: (a, b), global_rot: (ga, gb) } => {
-                let [global_root, has_g, local_root, has_l, local_poses, has_p, allowed] = inputs else {
+            Rig::Soma {
+                retarget,
+                local_rot: (a, b),
+                global_rot: (ga, gb),
+            } => {
+                let [
+                    global_root,
+                    has_g,
+                    local_root,
+                    has_l,
+                    local_poses,
+                    has_p,
+                    allowed,
+                ] = inputs
+                else {
                     return Err(invalid("SOMA expects 7 inputs".into()));
                 };
                 let local_poses = cat(
@@ -211,8 +275,17 @@ impl MotionBricks {
                     ],
                     -1,
                 )?;
-                let (pred, num_tokens) =
-                    self.core.predict_with(global_root, has_g, local_root, has_l, &local_poses, has_p, allowed, steps, num_tokens)?;
+                let (pred, num_tokens) = self.core.predict_with(
+                    global_root,
+                    has_g,
+                    local_root,
+                    has_l,
+                    &local_poses,
+                    has_p,
+                    allowed,
+                    steps,
+                    num_tokens,
+                )?;
                 let pred = cat(
                     &[
                         &slice(&pred, -1, 0, *ga)?,
@@ -229,8 +302,13 @@ impl MotionBricks {
     /// [`Self::forward_with`] with durations given on the host, checked to be one per request
     /// and in 6..=16 tokens.
     pub fn forward_with_durations(&self, inputs: &[Array], durations: &[i32]) -> R<Vec<Array>> {
-        if let Some(d) = durations.iter().find(|d| !(MIN_TOKENS..=MAX_TOKENS).contains(*d)) {
-            return Err(invalid(format!("duration {d} is outside {MIN_TOKENS}..={MAX_TOKENS} tokens")));
+        if let Some(d) = durations
+            .iter()
+            .find(|d| !(MIN_TOKENS..=MAX_TOKENS).contains(*d))
+        {
+            return Err(invalid(format!(
+                "duration {d} is outside {MIN_TOKENS}..={MAX_TOKENS} tokens"
+            )));
         }
         let n = i32::try_from(durations.len()).map_err(|_| invalid("too many durations".into()))?;
         self.forward_with(inputs, Some(&Array::from_slice(durations, &[n])))
@@ -242,9 +320,15 @@ impl MotionBricks {
         self.input_names()
             .iter()
             .map(|name| {
-                let value = inputs.get(*name).ok_or_else(|| anyhow::anyhow!("missing input {name}"))?;
+                let value = inputs
+                    .get(*name)
+                    .ok_or_else(|| anyhow::anyhow!("missing input {name}"))?;
                 value.check().with_context(|| format!("input {name}"))?;
-                Ok(if is_mask_input(name) { value.bool_array() } else { value.f32_array() })
+                Ok(if is_mask_input(name) {
+                    value.bool_array()
+                } else {
+                    value.f32_array()
+                })
             })
             .collect()
     }
@@ -252,7 +336,12 @@ impl MotionBricks {
 
 /// Convert the Hugging Face checkpoint folder of `name` into one file that both ports load
 /// (`motionbricks_mlx.convert`). `dtype` is the stored precision.
-pub fn convert(name: &str, dir: impl AsRef<Path>, output: impl AsRef<Path>, dtype: Dtype) -> Result<std::path::PathBuf> {
+pub fn convert(
+    name: &str,
+    dir: impl AsRef<Path>,
+    output: impl AsRef<Path>,
+    dtype: Dtype,
+) -> Result<std::path::PathBuf> {
     let spec = get_spec(name)?;
     let loaded = read_checkpoints(dir, &spec)?;
     crate::weights::save_converted(&output, spec.name, &loaded, dtype)?;

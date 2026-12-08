@@ -10,12 +10,17 @@ use anyhow::{Result, bail};
 
 use super::animation::{FootContacts, MotionBuffer, Skeleton, frame_index_at};
 use super::contract::MotionBricksInferenceConfig;
-use super::engine::{Backend, MotionBricksEngine, MotionBricksSomaEngine, MotionBricksUnitreeG1Engine};
+use super::engine::{
+    Backend, MotionBricksEngine, MotionBricksSomaEngine, MotionBricksUnitreeG1Engine,
+};
 use super::math::{Transform, Vec3};
 use super::target_pose::TargetPoseInferenceParams;
 use super::tokens::{MotionRecorder, MotionToken};
 
-fn config_for(params: &TargetPoseInferenceParams, config: Option<&MotionBricksInferenceConfig>) -> MotionBricksInferenceConfig {
+fn config_for(
+    params: &TargetPoseInferenceParams,
+    config: Option<&MotionBricksInferenceConfig>,
+) -> MotionBricksInferenceConfig {
     let mut c = config.cloned().unwrap_or_default();
     if let Some(counts) = &params.allowed_token_counts {
         c.allowed_token_counts = counts.clone();
@@ -48,27 +53,73 @@ pub type GeneratedMotionPlayer<B> = GeneratedPlayer<MotionBricksSomaEngine<B>>;
 pub type GeneratedDofMotionPlayer<B> = GeneratedPlayer<MotionBricksUnitreeG1Engine<B>>;
 
 impl<B: Backend> GeneratedPlayer<MotionBricksSomaEngine<B>> {
-    pub fn new(mut engine: MotionBricksSomaEngine<B>, skeleton: &Arc<Skeleton>, history_capacity: usize) -> Result<Self> {
-        let (context, target) = (engine.create_input(skeleton)?, engine.create_input(skeleton)?);
-        let (output, next_output) = (engine.create_output(skeleton)?, engine.create_output(skeleton)?);
-        let motion_history = MotionRecorder::new(skeleton.reference_local_transforms(), history_capacity)?;
-        Ok(Self::assemble(engine, context, target, output, next_output, motion_history))
+    pub fn new(
+        mut engine: MotionBricksSomaEngine<B>,
+        skeleton: &Arc<Skeleton>,
+        history_capacity: usize,
+    ) -> Result<Self> {
+        let (context, target) = (
+            engine.create_input(skeleton)?,
+            engine.create_input(skeleton)?,
+        );
+        let (output, next_output) = (
+            engine.create_output(skeleton)?,
+            engine.create_output(skeleton)?,
+        );
+        let motion_history =
+            MotionRecorder::new(skeleton.reference_local_transforms(), history_capacity)?;
+        Ok(Self::assemble(
+            engine,
+            context,
+            target,
+            output,
+            next_output,
+            motion_history,
+        ))
     }
 }
 
 impl<B: Backend> GeneratedPlayer<MotionBricksUnitreeG1Engine<B>> {
     /// `reference_joint_q`: the 36 joint coordinates that fill the history until `seed_history_from_pose`.
-    pub fn new(engine: MotionBricksUnitreeG1Engine<B>, reference_joint_q: &[f32], history_capacity: usize) -> Result<Self> {
+    pub fn new(
+        engine: MotionBricksUnitreeG1Engine<B>,
+        reference_joint_q: &[f32],
+        history_capacity: usize,
+    ) -> Result<Self> {
         let (context, target) = (engine.create_input(), engine.create_input());
         let (output, next_output) = (engine.create_output(), engine.create_output());
         let motion_history = MotionRecorder::new(reference_joint_q, history_capacity)?;
-        Ok(Self::assemble(engine, context, target, output, next_output, motion_history))
+        Ok(Self::assemble(
+            engine,
+            context,
+            target,
+            output,
+            next_output,
+            motion_history,
+        ))
     }
 }
 
 impl<E: MotionBricksEngine> GeneratedPlayer<E> {
-    fn assemble(engine: E, context: E::Token, target: E::Token, output: E::Output, next_output: E::Output, motion_history: MotionRecorder<E::Elem>) -> Self {
-        GeneratedPlayer { engine, context, target, output, next_output, motion_history, playback_time: 0.0, transition_early_by_frames: 0, root_positions: Vec::new() }
+    fn assemble(
+        engine: E,
+        context: E::Token,
+        target: E::Token,
+        output: E::Output,
+        next_output: E::Output,
+        motion_history: MotionRecorder<E::Elem>,
+    ) -> Self {
+        GeneratedPlayer {
+            engine,
+            context,
+            target,
+            output,
+            next_output,
+            motion_history,
+            playback_time: 0.0,
+            transition_early_by_frames: 0,
+            root_positions: Vec::new(),
+        }
     }
     pub fn engine(&self) -> &E {
         &self.engine
@@ -101,7 +152,10 @@ impl<E: MotionBricksEngine> GeneratedPlayer<E> {
     }
     /// Playback time of the transition point.
     pub fn playback_duration(&self) -> f64 {
-        self.output.num_frames().saturating_sub(1 + self.transition_early_by_frames) as f64 / self.output.sample_rate() as f64
+        self.output
+            .num_frames()
+            .saturating_sub(1 + self.transition_early_by_frames) as f64
+            / self.output.sample_rate() as f64
     }
     /// Seconds until the transition point. Sampling can continue past it.
     pub fn time_to_transition(&self) -> f64 {
@@ -109,23 +163,38 @@ impl<E: MotionBricksEngine> GeneratedPlayer<E> {
     }
     /// Generate toward a target from the recorded history, then restart playback. If the
     /// generation fails, the playing motion, its playback time and its transition point are kept.
-    pub fn generate<P: AsRef<[E::Elem]>>(&mut self, target_poses: &[P], params: &TargetPoseInferenceParams, config: Option<&MotionBricksInferenceConfig>) -> Result<()> {
+    pub fn generate<P: AsRef<[E::Elem]>>(
+        &mut self,
+        target_poses: &[P],
+        params: &TargetPoseInferenceParams,
+        config: Option<&MotionBricksInferenceConfig>,
+    ) -> Result<()> {
         let config = config_for(params, config);
-        self.target.update_from_poses(&target_poses[..params.num_poses_to_use.min(target_poses.len())])?;
+        self.target
+            .update_from_poses(&target_poses[..params.num_poses_to_use.min(target_poses.len())])?;
         self.refresh_context()?;
-        self.engine.generate_animation(&self.context, &self.target, &mut self.next_output, &config)?;
+        self.engine.generate_animation(
+            &self.context,
+            &self.target,
+            &mut self.next_output,
+            &config,
+        )?;
         std::mem::swap(&mut self.output, &mut self.next_output);
         self.transition_early_by_frames = params.transition_early_by_frames;
         self.playback_time = 0.0;
         self.root_positions.clear();
-        self.root_positions.extend((0..self.output.num_frames()).map(|f| self.output.root_position(f)));
+        self.root_positions
+            .extend((0..self.output.num_frames()).map(|f| self.output.root_position(f)));
         Ok(())
     }
     /// Advance playback, then return the pose and its foot contacts.
     pub fn sample(&mut self, delta_time: f32) -> Result<(Vec<E::Elem>, FootContacts)> {
         self.advance(delta_time)?;
         let t = self.playback_time;
-        Ok((self.output.sample_at(t, Transform::IDENTITY)?, self.output.foot_contacts_at(t)?))
+        Ok((
+            self.output.sample_at(t, Transform::IDENTITY)?,
+            self.output.foot_contacts_at(t)?,
+        ))
     }
     /// Advance playback, write the pose into `pose` (without allocating) and return its foot contacts.
     pub fn sample_into(&mut self, delta_time: f32, pose: &mut [E::Elem]) -> Result<FootContacts> {
@@ -151,7 +220,11 @@ impl<E: MotionBricksEngine> GeneratedPlayer<E> {
         if self.root_positions.is_empty() {
             return Vec3::ZERO;
         }
-        let (f, n, b) = frame_index_at(self.playback_time, self.output.sample_rate(), self.root_positions.len());
+        let (f, n, b) = frame_index_at(
+            self.playback_time,
+            self.output.sample_rate(),
+            self.root_positions.len(),
+        );
         self.root_positions[f] * (1.0 - b) + self.root_positions[n] * b
     }
     fn advance(&mut self, delta_time: f32) -> Result<()> {

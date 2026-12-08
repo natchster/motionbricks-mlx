@@ -59,7 +59,11 @@ fn raw_slice(a: &Array, starts: &[i32], stops: &[i32], strides: &[i32]) -> R<Arr
 }
 
 fn axis_of(a: &Array, axis: i32) -> usize {
-    (if axis < 0 { axis + a.ndim() as i32 } else { axis }) as usize
+    (if axis < 0 {
+        axis + a.ndim() as i32
+    } else {
+        axis
+    }) as usize
 }
 
 /// `mx.full(shape, value)`: dtype follows `value` (mlx-rs's `full::<T>` forces `T`).
@@ -67,7 +71,14 @@ pub fn full(shape: &[i32], value: &Array) -> R<Array> {
     let stream = Stream::thread_local_or_default();
     unsafe {
         let mut res = mlx_sys::mlx_array_new();
-        let status = mlx_sys::mlx_full(&mut res, shape.as_ptr(), shape.len(), value.as_ptr(), value.dtype().into(), stream.as_ptr());
+        let status = mlx_sys::mlx_full(
+            &mut res,
+            shape.as_ptr(),
+            shape.len(),
+            value.as_ptr(),
+            value.dtype().into(),
+            stream.as_ptr(),
+        );
         if status != 0 {
             mlx_sys::mlx_array_free(res);
             return Err(Exception::custom("mlx_full failed"));
@@ -164,7 +175,10 @@ pub fn cos(a: &Array) -> R<Array> {
 
 /// Copy an array to a row-major Vec on the CPU, following its strides (MLX may return strided
 /// views; this is what `np.array(x)` does in the Python port, with no extra GPU kernel).
-fn to_vec<T: Copy>(a: &Array, data: unsafe extern "C" fn(mlx_sys::mlx_array) -> *const T) -> R<Vec<T>> {
+fn to_vec<T: Copy>(
+    a: &Array,
+    data: unsafe extern "C" fn(mlx_sys::mlx_array) -> *const T,
+) -> R<Vec<T>> {
     a.eval()?;
     let shape: Vec<usize> = a.shape().iter().map(|&d| d as usize).collect();
     let n: usize = shape.iter().product();
@@ -212,7 +226,10 @@ fn to_vec<T: Copy>(a: &Array, data: unsafe extern "C" fn(mlx_sys::mlx_array) -> 
 }
 
 pub fn to_vec_f32(a: &Array) -> R<Vec<f32>> {
-    to_vec(&a.as_dtype(Dtype::Float32)?, mlx_sys::mlx_array_data_float32)
+    to_vec(
+        &a.as_dtype(Dtype::Float32)?,
+        mlx_sys::mlx_array_data_float32,
+    )
 }
 
 pub fn to_vec_i32(a: &Array) -> R<Vec<i32>> {
@@ -230,28 +247,60 @@ mod tests {
     #[test]
     fn to_vec_follows_strides() {
         assert_eq!(to_vec_f32(&grid()).unwrap(), vec![0., 1., 2., 3., 4., 5.]);
-        assert_eq!(to_vec_f32(&grid().t()).unwrap(), vec![0., 3., 1., 4., 2., 5.]);
+        assert_eq!(
+            to_vec_f32(&grid().t()).unwrap(),
+            vec![0., 3., 1., 4., 2., 5.]
+        );
         let row = Array::from_slice(&[1.0f32, 2.0], &[1, 2]);
-        assert_eq!(to_vec_f32(&ops::broadcast_to(&row, &[3, 2]).unwrap()).unwrap(), vec![1., 2., 1., 2., 1., 2.]);
-        assert_eq!(to_vec_i32(&slice(&grid(), 1, 1, END).unwrap()).unwrap(), vec![1, 2, 4, 5]);
+        assert_eq!(
+            to_vec_f32(&ops::broadcast_to(&row, &[3, 2]).unwrap()).unwrap(),
+            vec![1., 2., 1., 2., 1., 2.]
+        );
+        assert_eq!(
+            to_vec_i32(&slice(&grid(), 1, 1, END).unwrap()).unwrap(),
+            vec![1, 2, 4, 5]
+        );
     }
 
     #[test]
     fn to_vec_scalars_and_empty_arrays() {
         assert_eq!(to_vec_f32(&Array::from_f32(2.5)).unwrap(), vec![2.5]);
         assert_eq!(to_vec_i32(&i(-4)).unwrap(), vec![-4]);
-        assert!(to_vec_f32(&ops::zeros::<f32>(&[0, 3]).unwrap()).unwrap().is_empty());
-        assert!(to_vec_f32(&slice(&grid(), 1, 2, 2).unwrap()).unwrap().is_empty());
+        assert!(
+            to_vec_f32(&ops::zeros::<f32>(&[0, 3]).unwrap())
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            to_vec_f32(&slice(&grid(), 1, 2, 2).unwrap())
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
     fn python_style_indexing() {
-        assert_eq!(to_vec_f32(&slice(&grid(), -1, -2, END).unwrap()).unwrap(), vec![1., 2., 4., 5.]);
-        assert_eq!(to_vec_f32(&slice(&grid(), 0, 0, -1).unwrap()).unwrap(), vec![0., 1., 2.]);
-        assert_eq!(to_vec_f32(&slice(&grid(), 1, 5, 99).unwrap()).unwrap(), Vec::<f32>::new());
-        assert_eq!(to_vec_f32(&index(&grid(), -1, -1).unwrap()).unwrap(), vec![2., 5.]);
+        assert_eq!(
+            to_vec_f32(&slice(&grid(), -1, -2, END).unwrap()).unwrap(),
+            vec![1., 2., 4., 5.]
+        );
+        assert_eq!(
+            to_vec_f32(&slice(&grid(), 0, 0, -1).unwrap()).unwrap(),
+            vec![0., 1., 2.]
+        );
+        assert_eq!(
+            to_vec_f32(&slice(&grid(), 1, 5, 99).unwrap()).unwrap(),
+            Vec::<f32>::new()
+        );
+        assert_eq!(
+            to_vec_f32(&index(&grid(), -1, -1).unwrap()).unwrap(),
+            vec![2., 5.]
+        );
         assert_eq!(index(&grid(), 0, 1).unwrap().shape(), &[3]);
-        assert_eq!(to_vec_f32(&index2(&grid(), 1, 2).unwrap()).unwrap(), vec![5.]);
+        assert_eq!(
+            to_vec_f32(&index2(&grid(), 1, 2).unwrap()).unwrap(),
+            vec![5.]
+        );
         let x = scalar(0.1, Dtype::Bfloat16);
         assert_eq!((x.dtype(), x.ndim()), (Dtype::Bfloat16, 0));
         assert_eq!(full(&[2], &i(3)).unwrap().dtype(), Dtype::Int32);

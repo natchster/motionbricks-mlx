@@ -17,7 +17,11 @@ pub fn cross(a: &Array, b: &Array) -> R<Array> {
     let (ax, ay, az) = (index(a, -1, 0)?, index(a, -1, 1)?, index(a, -1, 2)?);
     let (bx, by, bz) = (index(b, -1, 0)?, index(b, -1, 1)?, index(b, -1, 2)?);
     stack(
-        &[&(&(&ay * &bz) - &(&az * &by)), &(&(&az * &bx) - &(&ax * &bz)), &(&(&ax * &by) - &(&ay * &bx))],
+        &[
+            &(&(&ay * &bz) - &(&az * &by)),
+            &(&(&az * &bx) - &(&ax * &bz)),
+            &(&(&ax * &by) - &(&ay * &bx)),
+        ],
         -1,
     )
 }
@@ -40,7 +44,12 @@ pub fn matrix_to_cont6d(m: &Array) -> R<Array> {
 
 /// WXYZ quaternion -> rotation matrix (normalizing like upstream's `2 / |q|^2`).
 pub fn quat_matrix(q: &Array) -> R<Array> {
-    let (r, x, y, z) = (index(q, -1, 0)?, index(q, -1, 1)?, index(q, -1, 2)?, index(q, -1, 3)?);
+    let (r, x, y, z) = (
+        index(q, -1, 0)?,
+        index(q, -1, 1)?,
+        index(q, -1, 2)?,
+        index(q, -1, 3)?,
+    );
     let s = ops::divide(f(2.0), (q * q).sum_axis(-1, None)?)?;
     let one = f(1.0);
     let rows = [
@@ -80,10 +89,22 @@ pub fn matrix_quat(m: &Array) -> R<Array> {
     let a2 = |k| ops::power(index(&a, -1, k)?, i(2));
     let rows = stack(
         &[
-            &stack(&[&a2(0)?, &(&m21 - &m12), &(&m02 - &m20), &(&m10 - &m01)], -1)?,
-            &stack(&[&(&m21 - &m12), &a2(1)?, &(&m10 + &m01), &(&m02 + &m20)], -1)?,
-            &stack(&[&(&m02 - &m20), &(&m10 + &m01), &a2(2)?, &(&m12 + &m21)], -1)?,
-            &stack(&[&(&m10 - &m01), &(&m20 + &m02), &(&m21 + &m12), &a2(3)?], -1)?,
+            &stack(
+                &[&a2(0)?, &(&m21 - &m12), &(&m02 - &m20), &(&m10 - &m01)],
+                -1,
+            )?,
+            &stack(
+                &[&(&m21 - &m12), &a2(1)?, &(&m10 + &m01), &(&m02 + &m20)],
+                -1,
+            )?,
+            &stack(
+                &[&(&m02 - &m20), &(&m10 + &m01), &a2(2)?, &(&m12 + &m21)],
+                -1,
+            )?,
+            &stack(
+                &[&(&m10 - &m01), &(&m20 + &m02), &(&m21 + &m12), &a2(3)?],
+                -1,
+            )?,
         ],
         -2,
     )?;
@@ -92,7 +113,11 @@ pub fn matrix_quat(m: &Array) -> R<Array> {
     let best = unsq(&unsq(&best, -1)?, -1)?;
     let mut shape = a.shape()[..a.ndim() - 1].to_vec();
     shape.extend([1, 4]);
-    index(&rows.take_along_axis(ops::broadcast_to(&best, &shape)?, -2)?, -2, 0)
+    index(
+        &rows.take_along_axis(ops::broadcast_to(&best, &shape)?, -2)?,
+        -2,
+        0,
+    )
 }
 
 pub fn rotate(m: &Array, p: &Array) -> R<Array> {
@@ -108,7 +133,9 @@ pub fn wrap(angle: &Array) -> R<Array> {
 /// The outputs of one kernel launch, by position.
 fn outputs<const N: usize>(o: Vec<Array>) -> R<[Array; N]> {
     let n = o.len();
-    o.try_into().map_err(|_| mlx_rs::error::Exception::custom(format!("rig kernel returned {n} outputs, expected {N}")))
+    o.try_into().map_err(|_| {
+        mlx_rs::error::Exception::custom(format!("rig kernel returned {n} outputs, expected {N}"))
+    })
 }
 
 fn take_rows(a: &Array, axis: i32, idx: usize) -> R<Array> {
@@ -141,8 +168,17 @@ pub struct G1Rig {
 
 impl G1Rig {
     /// `arrays`: upstream `g1_model_rig.npz`; `indices`: global-layout ranges by key.
-    pub fn new(arrays: &HashMap<String, Npy>, rotation: &[i32], root_pos: &[i32], contacts: &[i32]) -> anyhow::Result<Self> {
-        let get = |k: &str| arrays.get(k).ok_or_else(|| anyhow::anyhow!("rig asset lacks {k}"));
+    pub fn new(
+        arrays: &HashMap<String, Npy>,
+        rotation: &[i32],
+        root_pos: &[i32],
+        contacts: &[i32],
+    ) -> anyhow::Result<Self> {
+        let get = |k: &str| {
+            arrays
+                .get(k)
+                .ok_or_else(|| anyhow::anyhow!("rig asset lacks {k}"))
+        };
         let model_parents = get("joint_parents")?.to_i32();
         let mapping = get("mujoco_indices_to_motion_indices")?.i32_array();
         let q2t = get("rot_offsets_q2t")?.f32_array();
@@ -150,7 +186,10 @@ impl G1Rig {
         // Packed constants for the rig kernels (layout in rig_kernels.metal HEADER).
         let q2t_v = get("rot_offsets_q2t")?.to_f32();
         let map_v = get("mujoco_indices_to_motion_indices")?.to_i32();
-        let q2t_mapped: Vec<f32> = map_v.iter().flat_map(|&m| q2t_v[m as usize * 9..m as usize * 9 + 9].to_vec()).collect();
+        let q2t_mapped: Vec<f32> = map_v
+            .iter()
+            .flat_map(|&m| q2t_v[m as usize * 9..m as usize * 9 + 9].to_vec())
+            .collect();
         let rf: Vec<f32> = [
             get("mujoco_to_motion_matrix")?.to_f32(),
             get("mujoco_joint_axis_values_mujoco_space")?.to_f32(),
@@ -197,19 +236,43 @@ impl G1Rig {
     pub fn fk(&self, qpos: &Array) -> R<(Array, Array)> {
         let dofs = slice(qpos, -1, 7, END)?;
         let half = &dofs / f(2.0);
-        let quats = cat(&[&unsq(&cos(&half)?, -1)?, &(&unsq(&sin(&half)?, -1)? * &self.axes)], -1)?;
+        let quats = cat(
+            &[
+                &unsq(&cos(&half)?, -1)?,
+                &(&unsq(&sin(&half)?, -1)? * &self.axes),
+            ],
+            -1,
+        )?;
         let local = ops::matmul(&self.q2t_mapped, quat_matrix(&quats)?)?;
         let mut rotations = vec![quat_matrix(&slice(qpos, -1, 3, 7)?)?];
-        let mut positions = vec![ops::add(slice(qpos, -1, 0, 3)?, take_rows(&self.rest, 0, 0)?)?];
+        let mut positions = vec![ops::add(
+            slice(qpos, -1, 0, 3)?,
+            take_rows(&self.rest, 0, 0)?,
+        )?];
         for joint in 1..self.parents.len() {
             let parent = self.parents[joint] as usize;
             let offset = &take_rows(&self.rest, 0, joint)? - &take_rows(&self.rest, 0, parent)?;
-            positions.push(ops::add(&positions[parent], rotate(&rotations[parent], &offset)?)?);
-            rotations.push(ops::matmul(&rotations[parent], index(&local, -3, joint as i32 - 1)?)?);
+            positions.push(ops::add(
+                &positions[parent],
+                rotate(&rotations[parent], &offset)?,
+            )?);
+            rotations.push(ops::matmul(
+                &rotations[parent],
+                index(&local, -3, joint as i32 - 1)?,
+            )?);
         }
         // Change of basis for all 30 robot joints at once.
-        let p_all = rotate(&self.basis, &stack(&positions.iter().collect::<Vec<_>>(), -2)?)?;
-        let r_all = ops::matmul(ops::matmul(&self.basis, stack(&rotations.iter().collect::<Vec<_>>(), -3)?)?, self.basis.t())?;
+        let p_all = rotate(
+            &self.basis,
+            &stack(&positions.iter().collect::<Vec<_>>(), -2)?,
+        )?;
+        let r_all = ops::matmul(
+            ops::matmul(
+                &self.basis,
+                stack(&rotations.iter().collect::<Vec<_>>(), -3)?,
+            )?,
+            self.basis.t(),
+        )?;
         let mut model_p: Vec<Array> = Vec::new();
         let mut model_r: Vec<Array> = Vec::new();
         for (joint, &robot_index) in self.reverse.iter().enumerate() {
@@ -218,25 +281,46 @@ impl G1Rig {
                 model_r.push(index(&r_all, -3, robot_index)?);
             } else {
                 let parent = self.model_parents[joint] as usize;
-                let offset = &take_rows(&self.neutral, 0, joint)? - &take_rows(&self.neutral, 0, parent)?;
+                let offset =
+                    &take_rows(&self.neutral, 0, joint)? - &take_rows(&self.neutral, 0, parent)?;
                 let p = ops::add(&model_p[parent], rotate(&model_r[parent], &offset)?)?;
                 let r = ops::broadcast_to(&self.identity, model_r[parent].shape())?;
                 model_p.push(p);
                 model_r.push(r);
             }
         }
-        Ok((stack(&model_p.iter().collect::<Vec<_>>(), -2)?, stack(&model_r.iter().collect::<Vec<_>>(), -3)?))
+        Ok((
+            stack(&model_p.iter().collect::<Vec<_>>(), -2)?,
+            stack(&model_r.iter().collect::<Vec<_>>(), -3)?,
+        ))
     }
 
     /// Global features `(B, T, D)` -> root position, root rotation, 29 joint angles.
     fn decode(&self, features: &Array) -> R<(Array, Array, Array)> {
         let (b, t) = (features.dim(0), features.dim(1));
-        let r = cont6d_to_matrix(&features.take_axis(&self.rotation_indices, -1)?.reshape(&[b, t, self.num_joints, 6])?)?;
+        let r = cont6d_to_matrix(&features.take_axis(&self.rotation_indices, -1)?.reshape(&[
+            b,
+            t,
+            self.num_joints,
+            6,
+        ])?)?;
         let first = slice(&r, -3, 0, 1)?;
-        let parents = cat(&[&ops::broadcast_to(&self.identity, first.shape())?, &r.take_axis(&self.parent_indices, -3)?], -3)?;
+        let parents = cat(
+            &[
+                &ops::broadcast_to(&self.identity, first.shape())?,
+                &r.take_axis(&self.parent_indices, -3)?,
+            ],
+            -3,
+        )?;
         let local = ops::matmul(&self.f2q, ops::matmul(parents.swap_axes(-1, -2)?, &r)?)?;
-        let root_p = rotate(&self.basis.t(), &features.take_axis(&self.root_indices, -1)?)?;
-        let root_r = ops::matmul(ops::matmul(self.basis.t(), index(&local, -3, 0)?)?, &self.basis)?;
+        let root_p = rotate(
+            &self.basis.t(),
+            &features.take_axis(&self.root_indices, -1)?,
+        )?;
+        let root_r = ops::matmul(
+            ops::matmul(self.basis.t(), index(&local, -3, 0)?)?,
+            &self.basis,
+        )?;
         let hinge = local.take_axis(&self.mapping, -3)?;
         let angles = stack(
             &[
@@ -246,50 +330,102 @@ impl G1Rig {
             ],
             -1,
         )?;
-        Ok((root_p, root_r, (&angles * &self.model_axes).sum_axis(-1, None)?))
+        Ok((
+            root_p,
+            root_r,
+            (&angles * &self.model_axes).sum_axis(-1, None)?,
+        ))
     }
 
     /// Placed G1 poses -> `(global_root (B,8,5), local_root (B,8,4), local_poses (B,8,303))`, on the
     /// rig kernel (one thread per sequence).
-    pub fn preprocess(&self, context_qpos: &Array, target_qpos: &Array) -> R<(Array, Array, Array)> {
-        let o = self.kernels.g1_preprocess(context_qpos, target_qpos, &self.rf, &self.ri)?;
+    pub fn preprocess(
+        &self,
+        context_qpos: &Array,
+        target_qpos: &Array,
+    ) -> R<(Array, Array, Array)> {
+        let o = self
+            .kernels
+            .g1_preprocess(context_qpos, target_qpos, &self.rf, &self.ri)?;
         let [global_root, local_root, local_poses] = outputs(o)?;
         Ok((global_root, local_root, local_poses))
     }
 
     /// Op-based reference of [`Self::preprocess`].
-    pub fn preprocess_ops(&self, context_qpos: &Array, target_qpos: &Array) -> R<(Array, Array, Array)> {
+    pub fn preprocess_ops(
+        &self,
+        context_qpos: &Array,
+        target_qpos: &Array,
+    ) -> R<(Array, Array, Array)> {
         let poses = cat(&[context_qpos, target_qpos], 1)?;
         let poses = cat(
-            &[&slice(&poses, -1, 0, 3)?, &slice(&poses, -1, 6, 7)?, &slice(&poses, -1, 3, 6)?, &slice(&poses, -1, 7, END)?],
+            &[
+                &slice(&poses, -1, 0, 3)?,
+                &slice(&poses, -1, 6, 7)?,
+                &slice(&poses, -1, 3, 6)?,
+                &slice(&poses, -1, 7, END)?,
+            ],
             -1,
         )?; // XYZW -> WXYZ
         let (p, r) = self.fk(&poses)?;
         let root = index(&p, 2, 0)?; // (B, 8, 3)
         let r_root = index(&r, 2, 0)?; // (B, 8, 3, 3)
         let heading = atan2(&index2(&r_root, 0, 2)?, &index2(&r_root, 2, 2)?)?;
-        let global_root = cat(&[&root, &unsq(&cos(&heading)?, -1)?, &unsq(&sin(&heading)?, -1)?], -1)?;
+        let global_root = cat(
+            &[
+                &root,
+                &unsq(&cos(&heading)?, -1)?,
+                &unsq(&sin(&heading)?, -1)?,
+            ],
+            -1,
+        )?;
         let mut windows = Vec::new();
         for start in [0, 4] {
-            let yaw_vel = &wrap(&(&slice(&heading, 1, start + 1, start + 4)? - &slice(&heading, 1, start, start + 3)?))? * i(30);
+            let yaw_vel = &wrap(
+                &(&slice(&heading, 1, start + 1, start + 4)?
+                    - &slice(&heading, 1, start, start + 3)?),
+            )? * i(30);
             let xz = stack(&[&index(&root, -1, 0)?, &index(&root, -1, 2)?], -1)?;
-            let velocity = &(&slice(&xz, 1, start + 1, start + 4)? - &slice(&xz, 1, start, start + 3)?) * i(30);
+            let velocity = &(&slice(&xz, 1, start + 1, start + 4)?
+                - &slice(&xz, 1, start, start + 3)?)
+                * i(30);
             let height = |a, b| slice(&slice(&root, 1, a, b)?, -1, 1, 2);
-            let first = cat(&[&unsq(&yaw_vel, -1)?, &velocity, &height(start, start + 3)?], -1)?;
-            let last = cat(&[&ops::zeros_like(&slice(&slice(&first, 1, 0, 1)?, -1, 0, 3)?)?, &height(start + 3, start + 4)?], -1)?;
+            let first = cat(
+                &[&unsq(&yaw_vel, -1)?, &velocity, &height(start, start + 3)?],
+                -1,
+            )?;
+            let last = cat(
+                &[
+                    &ops::zeros_like(&slice(&slice(&first, 1, 0, 1)?, -1, 0, 3)?)?,
+                    &height(start + 3, start + 4)?,
+                ],
+                -1,
+            )?;
             windows.push(cat(&[&first, &last], 1)?);
         }
-        let nonroot = &slice(&p, 2, 1, END)? - &(&unsq(&root, 2)? * Array::from_slice(&[1.0f32, 0.0, 1.0], &[3]));
+        let nonroot = &slice(&p, 2, 1, END)?
+            - &(&unsq(&root, 2)? * Array::from_slice(&[1.0f32, 0.0, 1.0], &[3]));
         let six = cat(&[&index(&r, -1, 0)?, &index(&r, -1, 1)?], -1)?;
         let b = poses.dim(0);
-        let local_poses = cat(&[&nonroot.reshape(&[b, 8, -1])?, &six.reshape(&[b, 8, -1])?], -1)?;
-        Ok((global_root, cat(&[&windows[0], &windows[1]], 1)?, local_poses))
+        let local_poses = cat(
+            &[&nonroot.reshape(&[b, 8, -1])?, &six.reshape(&[b, 8, -1])?],
+            -1,
+        )?;
+        Ok((
+            global_root,
+            cat(&[&windows[0], &windows[1]], 1)?,
+            local_poses,
+        ))
     }
 
     /// Global features -> `(pred_qpos (B,T,36) XYZW root quaternion, foot contacts (B,T,4))`, on the
     /// rig kernel (one thread per frame).
     pub fn postprocess(&self, pred_global: &Array) -> R<(Array, Array)> {
-        let [qpos, contacts] = outputs(self.kernels.g1_postprocess(pred_global, &self.rf, &self.ri)?)?;
+        let [qpos, contacts] = outputs(self.kernels.g1_postprocess(
+            pred_global,
+            &self.rf,
+            &self.ri,
+        )?)?;
         Ok((qpos, contacts))
     }
 
@@ -298,7 +434,10 @@ impl G1Rig {
         let (root_p, root_r, hinges) = self.decode(pred_global)?;
         let q = matrix_quat(&root_r)?;
         let quat_xyzw = cat(&[&slice(&q, -1, 1, 4)?, &slice(&q, -1, 0, 1)?], -1)?;
-        Ok((cat(&[&root_p, &quat_xyzw, &hinges], -1)?, pred_global.take_axis(&self.contact_indices, -1)?))
+        Ok((
+            cat(&[&root_p, &quat_xyzw, &hinges], -1)?,
+            pred_global.take_axis(&self.contact_indices, -1)?,
+        ))
     }
 }
 
@@ -312,12 +451,22 @@ pub struct SomaRetarget {
 
 impl SomaRetarget {
     pub fn new(arrays: &HashMap<String, Npy>, num_joints: i32) -> anyhow::Result<Self> {
-        let get = |k: &str| arrays.get(k).ok_or_else(|| anyhow::anyhow!("rig asset lacks {k}"));
-        Ok(SomaRetarget { capture: get("capture_offsets")?.f32_array(), standard: get("standard_offsets")?.f32_array(), num_joints, kernels: RigKernels::new()? })
+        let get = |k: &str| {
+            arrays
+                .get(k)
+                .ok_or_else(|| anyhow::anyhow!("rig asset lacks {k}"))
+        };
+        Ok(SomaRetarget {
+            capture: get("capture_offsets")?.f32_array(),
+            standard: get("standard_offsets")?.f32_array(),
+            num_joints,
+            kernels: RigKernels::new()?,
+        })
     }
 
     fn apply(&self, six_flat: &Array, from: &Array, to: &Array) -> R<Array> {
-        self.kernels.soma_retarget(six_flat, from, to, self.num_joints)
+        self.kernels
+            .soma_retarget(six_flat, from, to, self.num_joints)
     }
 
     /// Op-based reference of the retarget.

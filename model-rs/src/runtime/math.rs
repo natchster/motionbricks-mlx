@@ -34,7 +34,11 @@ impl Vec3 {
     }
     pub fn cross(self, o: Vec3) -> Vec3 {
         let (a, b) = (self.0, o.0);
-        Vec3([a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]])
+        Vec3([
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ])
     }
     pub fn length(self) -> f32 {
         self.dot(self).sqrt()
@@ -42,7 +46,11 @@ impl Vec3 {
     /// Zero length gives zero (Warp's `kEps` is 0).
     pub fn normalize(self) -> Vec3 {
         let l = self.length();
-        if l > 0.0 { Vec3([self.0[0] / l, self.0[1] / l, self.0[2] / l]) } else { Vec3::ZERO }
+        if l > 0.0 {
+            Vec3([self.0[0] / l, self.0[1] / l, self.0[2] / l])
+        } else {
+            Vec3::ZERO
+        }
     }
     pub fn lerp(self, o: Vec3, t: f32) -> Vec3 {
         self + (o - self) * t
@@ -77,7 +85,11 @@ impl Neg for Vec3 {
 /// Zero length gives the identity.
 pub fn quat_normalize(q: Quat) -> Quat {
     let l = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
-    if l > 0.0 { [q[0] / l, q[1] / l, q[2] / l, q[3] / l] } else { QUAT_IDENTITY }
+    if l > 0.0 {
+        [q[0] / l, q[1] / l, q[2] / l, q[3] / l]
+    } else {
+        QUAT_IDENTITY
+    }
 }
 
 pub fn quat_mul(a: Quat, b: Quat) -> Quat {
@@ -124,7 +136,11 @@ pub fn quat_from_axis_angle(axis: Vec3, angle: f32) -> Quat {
 
 pub fn quat_to_axis_angle(q: Quat) -> (Vec3, f32) {
     let v = Vec3([q[0], q[1], q[2]]);
-    let axis = if q[3] < 0.0 { -v.normalize() } else { v.normalize() };
+    let axis = if q[3] < 0.0 {
+        -v.normalize()
+    } else {
+        v.normalize()
+    };
     (axis, 2.0 * v.length().atan2(q[3].abs()))
 }
 
@@ -137,7 +153,11 @@ pub fn quat_slerp(q0: Quat, q1: Quat, t: f32) -> Quat {
 /// `wp.quat_from_matrix` for a rotation matrix given by its columns (same branches).
 pub fn quat_from_cols(c0: Vec3, c1: Vec3, c2: Vec3) -> Quat {
     // m[row][col]
-    let m = [[c0.0[0], c1.0[0], c2.0[0]], [c0.0[1], c1.0[1], c2.0[1]], [c0.0[2], c1.0[2], c2.0[2]]];
+    let m = [
+        [c0.0[0], c1.0[0], c2.0[0]],
+        [c0.0[1], c1.0[1], c2.0[1]],
+        [c0.0[2], c1.0[2], c2.0[2]],
+    ];
     let tr = m[0][0] + m[1][1] + m[2][2];
     let (x, y, z, w);
     if tr >= 0.0 {
@@ -201,21 +221,38 @@ impl Default for Transform {
 }
 
 impl Transform {
-    pub const IDENTITY: Transform = Transform { p: Vec3::ZERO, q: QUAT_IDENTITY };
+    pub const IDENTITY: Transform = Transform {
+        p: Vec3::ZERO,
+        q: QUAT_IDENTITY,
+    };
 
     pub const fn new(p: Vec3, q: Quat) -> Self {
         Transform { p, q }
     }
     /// From `[px, py, pz, qx, qy, qz, qw]`.
     pub fn from_slice(v: &[f32]) -> Self {
-        Transform { p: Vec3([v[0], v[1], v[2]]), q: [v[3], v[4], v[5], v[6]] }
+        Transform {
+            p: Vec3([v[0], v[1], v[2]]),
+            q: [v[3], v[4], v[5], v[6]],
+        }
     }
     pub fn to_array(self) -> [f32; 7] {
-        [self.p.0[0], self.p.0[1], self.p.0[2], self.q[0], self.q[1], self.q[2], self.q[3]]
+        [
+            self.p.0[0],
+            self.p.0[1],
+            self.p.0[2],
+            self.q[0],
+            self.q[1],
+            self.q[2],
+            self.q[3],
+        ]
     }
     pub fn inverse(self) -> Transform {
         let q = quat_inverse(self.q);
-        Transform { p: -quat_rotate(q, self.p), q }
+        Transform {
+            p: -quat_rotate(q, self.p),
+            q,
+        }
     }
     pub fn point(self, x: Vec3) -> Vec3 {
         self.p + quat_rotate(self.q, x)
@@ -231,13 +268,19 @@ impl Mul for Transform {
     #[inline]
     #[allow(clippy::suspicious_arithmetic_impl)] // composition adds the rotated offset
     fn mul(self, b: Transform) -> Transform {
-        Transform { p: self.p + quat_rotate(self.q, b.p), q: quat_mul(self.q, b.q) }
+        Transform {
+            p: self.p + quat_rotate(self.q, b.p),
+            q: quat_mul(self.q, b.q),
+        }
     }
 }
 
 /// Positions lerp, rotations slerp (`pose_utils.blend_transform`).
 pub fn blend_transform(a: Transform, b: Transform, t: f32) -> Transform {
-    Transform { p: a.p.lerp(b.p, t), q: quat_slerp(a.q, b.q, t) }
+    Transform {
+        p: a.p.lerp(b.p, t),
+        q: quat_slerp(a.q, b.q, t),
+    }
 }
 
 pub fn compute_delta_transform(src: Transform, dst: Transform) -> Transform {
@@ -250,33 +293,63 @@ pub fn apply_delta_transform(t: Transform, delta: Transform, weight: f32) -> Tra
 
 /// World-space position offset and post-multiplied rotation from a generated root to a guide root.
 pub fn compute_root_endpoint_delta(generated: Transform, guide: Transform) -> Transform {
-    let r = quat_mul(quat_inverse(quat_normalize(generated.q)), quat_normalize(guide.q));
-    Transform { p: guide.p - generated.p, q: quat_normalize(r) }
+    let r = quat_mul(
+        quat_inverse(quat_normalize(generated.q)),
+        quat_normalize(guide.q),
+    );
+    Transform {
+        p: guide.p - generated.p,
+        q: quat_normalize(r),
+    }
 }
 
 /// The start correction fades out as the end correction fades in; positions blend linearly.
-pub fn apply_root_endpoint_correction(root: Transform, start: Transform, end: Transform, end_weight: f32) -> Transform {
+pub fn apply_root_endpoint_correction(
+    root: Transform,
+    start: Transform,
+    end: Transform,
+    end_weight: f32,
+) -> Transform {
     let start_weight = 1.0 - end_weight;
-    let r = quat_mul(quat_mul(root.q, quat_slerp(QUAT_IDENTITY, start.q, start_weight)), quat_slerp(QUAT_IDENTITY, end.q, end_weight));
-    Transform { p: root.p + start.p * start_weight + end.p * end_weight, q: quat_normalize(r) }
+    let r = quat_mul(
+        quat_mul(root.q, quat_slerp(QUAT_IDENTITY, start.q, start_weight)),
+        quat_slerp(QUAT_IDENTITY, end.q, end_weight),
+    );
+    Transform {
+        p: root.p + start.p * start_weight + end.p * end_weight,
+        q: quat_normalize(r),
+    }
 }
 
 pub fn quadratic_fade_weight(value: f32) -> f32 {
     let t = value.clamp(0.0, 1.0);
     let rem = 1.0 - t;
-    if t < 0.5 { 1.0 - 2.0 * t * t } else { 2.0 * rem * rem }
+    if t < 0.5 {
+        1.0 - 2.0 * t * t
+    } else {
+        2.0 * rem * rem
+    }
 }
 
 /// Compose local joint transforms through the hierarchy (each parent before its children, as
 /// [`Skeleton`](super::Skeleton) guarantees).
-pub fn compute_world_poses(local: &[Transform], parents: &[i32], root: Transform) -> Vec<Transform> {
+pub fn compute_world_poses(
+    local: &[Transform],
+    parents: &[i32],
+    root: Transform,
+) -> Vec<Transform> {
     let mut world = Vec::with_capacity(local.len());
     compute_world_poses_into(local, parents, root, &mut world);
     world
 }
 
 /// The same into `world`, reusing its allocation.
-pub fn compute_world_poses_into(local: &[Transform], parents: &[i32], root: Transform, world: &mut Vec<Transform>) {
+pub fn compute_world_poses_into(
+    local: &[Transform],
+    parents: &[i32],
+    root: Transform,
+    world: &mut Vec<Transform>,
+) {
     world.clear();
     let Some(&first) = local.first() else { return };
     world.push(root * first);

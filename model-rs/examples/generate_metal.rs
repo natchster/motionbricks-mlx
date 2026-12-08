@@ -22,7 +22,9 @@ fn main() -> Result<()> {
     let (name, checkpoints, request, precision) = match &args[..] {
         [_, n, c, r] => (n, c, r, "float32"),
         [_, n, c, r, p] => (n, c, r, p.as_str()),
-        _ => anyhow::bail!("usage: generate_metal <soma|unitree_g1> <checkpoint dir> <batch | request.npz> [float32|float16|bfloat16|int8]"),
+        _ => anyhow::bail!(
+            "usage: generate_metal <soma|unitree_g1> <checkpoint dir> <batch | request.npz> [float32|float16|bfloat16|int8]"
+        ),
     };
     let model = MetalModel::from_checkpoints_with(name, checkpoints, 64, precision)?; // float32 | float16 | bfloat16 | int8
     let inputs = match request.parse::<usize>() {
@@ -34,8 +36,18 @@ fn main() -> Result<()> {
     let (motion, tokens, contacts) = model.run(&inputs)?;
     let ms = t.elapsed().as_secs_f64() * 1e3;
     for (i, n) in tokens.iter().enumerate() {
-        println!("request {i}: {n} tokens = {} frames ({:.2} s of motion)", 4 * n, 4.0 * *n as f32 / 30.0);
+        println!(
+            "request {i}: {n} tokens = {} frames ({:.2} s of motion)",
+            4 * n,
+            4.0 * *n as f32 / 30.0
+        );
     }
-    println!("{precision}: {} values{} in {ms:.2} ms", motion.len(), contacts.map(|c| format!(" + {} contact values", c.len())).unwrap_or_default());
+    println!(
+        "{precision}: {} values{} in {ms:.2} ms",
+        motion.len(),
+        contacts
+            .map(|c| format!(" + {} contact values", c.len()))
+            .unwrap_or_default()
+    );
     Ok(())
 }

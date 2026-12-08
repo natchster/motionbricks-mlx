@@ -35,20 +35,31 @@ impl Out {
         to_vec_i32(&self.arrays[1]).unwrap()
     }
     fn finite(&self) -> bool {
-        self.arrays.iter().all(|a| to_vec_f32(&a.as_dtype(Dtype::Float32).unwrap()).unwrap().iter().all(|v| v.is_finite()))
+        self.arrays.iter().all(|a| {
+            to_vec_f32(&a.as_dtype(Dtype::Float32).unwrap())
+                .unwrap()
+                .iter()
+                .all(|v| v.is_finite())
+        })
     }
 }
 
 fn run(model: &Rc<MotionBricks>, request: &HashMap<String, Npy>, compiled_graph: bool) -> Out {
     let args = model.prepare(request).unwrap();
-    let arrays = if compiled_graph { compiled(model.clone())(&args).unwrap() } else { model.forward(&args).unwrap() };
+    let arrays = if compiled_graph {
+        compiled(model.clone())(&args).unwrap()
+    } else {
+        model.forward(&args).unwrap()
+    };
     mlx_rs::transforms::eval(arrays.iter()).unwrap();
     Out { arrays }
 }
 
 fn interface_matches_onnx_contract(name: &str) {
     let _gpu = gpu_lock();
-    let Some(model) = load(name, "float32") else { return };
+    let Some(model) = load(name, "float32") else {
+        return;
+    };
     let model = Rc::new(model);
     let out = run(&model, &request(name, 2, 0), true);
     if name == "unitree_g1" {
@@ -64,7 +75,9 @@ fn interface_matches_onnx_contract(name: &str) {
 
 fn compiled_equals_eager(name: &str) {
     let _gpu = gpu_lock();
-    let Some(model) = load(name, "float32") else { return };
+    let Some(model) = load(name, "float32") else {
+        return;
+    };
     let model = Rc::new(model);
     let request = request(name, 3, 5);
     let (eager, fused) = (run(&model, &request, false), run(&model, &request, true));
@@ -75,13 +88,18 @@ fn compiled_equals_eager(name: &str) {
         // exists to make compiled runs bitwise equal to eager ones (MLX 0.32.2 printed scalar
         // constants into compiled kernels one ulp off), so guard that exactly.
         let (a, b) = (eager.values(k), fused.values(k));
-        assert!(a.iter().zip(&b).all(|(x, y)| x.to_bits() == y.to_bits()), "output {k}: compiled differs from eager");
+        assert!(
+            a.iter().zip(&b).all(|(x, y)| x.to_bits() == y.to_bits()),
+            "output {k}: compiled differs from eager"
+        );
     }
 }
 
 fn batch_rows_are_independent(name: &str) {
     let _gpu = gpu_lock();
-    let Some(model) = load(name, "float32") else { return };
+    let Some(model) = load(name, "float32") else {
+        return;
+    };
     let model = Rc::new(model);
     let request = request(name, 4, 7);
     let batched = run(&model, &request, true);
@@ -101,32 +119,52 @@ fn batch_rows_are_independent(name: &str) {
 
 fn allowed_token_counts_are_respected(name: &str) {
     let _gpu = gpu_lock();
-    let Some(model) = load(name, "float32") else { return };
+    let Some(model) = load(name, "float32") else {
+        return;
+    };
     let model = Rc::new(model);
     check_restricted(&run(&model, &restricted_request(name), true).tokens());
 }
 
 fn forced_duration(name: &str) {
     let _gpu = gpu_lock();
-    let Some(model) = load(name, "float32") else { return };
+    let Some(model) = load(name, "float32") else {
+        return;
+    };
     let args = model.prepare(&request(name, 2, 0)).unwrap();
-    let out = model.forward_with(&args, Some(&Array::from_slice(&[7i32, 13], &[2]))).unwrap();
+    let out = model
+        .forward_with(&args, Some(&Array::from_slice(&[7i32, 13], &[2])))
+        .unwrap();
     assert_eq!(to_vec_i32(&out[1]).unwrap(), vec![7, 13]);
     let checked = model.forward_with_durations(&args, &[7, 13]).unwrap();
     assert_eq!(to_vec_i32(&checked[1]).unwrap(), vec![7, 13]);
-    assert!(model.forward_with_durations(&args, &[5, 13]).is_err(), "duration 5 is outside 6..=16");
-    assert!(model.forward_with_durations(&args, &[7]).is_err(), "one duration per request");
+    assert!(
+        model.forward_with_durations(&args, &[5, 13]).is_err(),
+        "duration 5 is outside 6..=16"
+    );
+    assert!(
+        model.forward_with_durations(&args, &[7]).is_err(),
+        "one duration per request"
+    );
 }
 
 /// Shared by the FP16/BF16 and INT8 tests (see `common::tracks_fp32`), plus finite outputs.
 fn check_tracks_fp32(fp32: &Out, low: &Out, check_motion: bool) {
     assert!(low.finite(), "non-finite outputs");
-    tracks_fp32(&fp32.tokens(), &low.tokens(), &fp32.values(0), &low.values(0), check_motion);
+    tracks_fp32(
+        &fp32.tokens(),
+        &low.tokens(),
+        &fp32.values(0),
+        &low.values(0),
+        check_motion,
+    );
 }
 
 fn low_precision_tracks_fp32(name: &str) {
     let _gpu = gpu_lock();
-    let Some(fp32) = load(name, "float32") else { return };
+    let Some(fp32) = load(name, "float32") else {
+        return;
+    };
     let fp32 = Rc::new(fp32);
     let request = request(name, 8, 3);
     let reference = run(&fp32, &request, true);
@@ -139,22 +177,39 @@ fn low_precision_tracks_fp32(name: &str) {
 
 fn converted_weights_round_trip(name: &str) {
     let _gpu = gpu_lock();
-    let Some(original) = load(name, "float32") else { return };
+    let Some(original) = load(name, "float32") else {
+        return;
+    };
     let original = Rc::new(original);
     let dir = temp_dir(&format!("test-{name}"));
-    let path = convert(name, checkpoints(name).unwrap(), dir.path().join("w.safetensors"), Dtype::Float32).unwrap();
+    let path = convert(
+        name,
+        checkpoints(name).unwrap(),
+        dir.path().join("w.safetensors"),
+        Dtype::Float32,
+    )
+    .unwrap();
     let reloaded = Rc::new(MotionBricks::from_converted(&path, Dtype::Float32).unwrap());
     drop(dir);
     let request = request(name, 2, 4);
-    let (a, b) = (run(&original, &request, true), run(&reloaded, &request, true));
+    let (a, b) = (
+        run(&original, &request, true),
+        run(&reloaded, &request, true),
+    );
     for k in 0..a.arrays.len() {
-        assert_eq!(a.values(k), b.values(k), "output {k} differs after the round trip");
+        assert_eq!(
+            a.values(k),
+            b.values(k),
+            "output {k} differs after the round trip"
+        );
     }
 }
 
 fn multi_step_decoding_runs(name: &str) {
     let _gpu = gpu_lock();
-    let Some(mut model) = load(name, "float32") else { return };
+    let Some(mut model) = load(name, "float32") else {
+        return;
+    };
     model.num_inference_steps = 3;
     let model = Rc::new(model);
     assert!(run(&model, &request(name, 2, 9), true).finite());
@@ -162,21 +217,29 @@ fn multi_step_decoding_runs(name: &str) {
 
 fn quantized_8bit_tracks_fp32(name: &str) {
     let _gpu = gpu_lock();
-    let Some(fp32) = load(name, "float32") else { return };
+    let Some(fp32) = load(name, "float32") else {
+        return;
+    };
     let fp32 = Rc::new(fp32);
     let mut q8 = load(name, "int8").unwrap();
     assert_eq!(q8.quantization, Some((8, 64)));
     assert!(q8.quantize(8, 64).is_err(), "quantizing twice is refused");
     let q8 = Rc::new(q8);
     let request = request(name, 16, 21);
-    check_tracks_fp32(&run(&fp32, &request, true), &run(&q8, &request, true), false);
+    check_tracks_fp32(
+        &run(&fp32, &request, true),
+        &run(&q8, &request, true),
+        false,
+    );
 }
 
 /// Malformed requests are errors (not panics or out-of-bounds kernel reads): wrong input
 /// count, shapes, batch sizes, inconsistent arrays, unknown names, zero MaskGIT steps.
 fn malformed_inputs_are_errors(name: &str) {
     let _gpu = gpu_lock();
-    let Some(mut model) = load(name, "float32") else { return };
+    let Some(mut model) = load(name, "float32") else {
+        return;
+    };
     let good = request(name, 2, 0);
     let args = model.prepare(&good).unwrap();
     assert!(model.forward(&args).is_ok());
@@ -185,18 +248,34 @@ fn malformed_inputs_are_errors(name: &str) {
         let mut bad = args.clone();
         let shape = bad[k].shape().to_vec();
         bad[k] = mlx_rs::ops::zeros_dtype(&[shape[0], shape[1] + 1], bad[k].dtype()).unwrap();
-        assert!(model.forward(&bad).is_err(), "{}: wrong width", model.input_names()[k]);
+        assert!(
+            model.forward(&bad).is_err(),
+            "{}: wrong width",
+            model.input_names()[k]
+        );
         let mut bad = args.clone();
         let mut shape = shape.clone();
         shape[0] = 3;
         bad[k] = mlx_rs::ops::zeros_dtype(&shape, bad[k].dtype()).unwrap();
-        assert!(model.forward(&bad).is_err(), "{}: other batch size", model.input_names()[k]);
+        assert!(
+            model.forward(&bad).is_err(),
+            "{}: other batch size",
+            model.input_names()[k]
+        );
     }
-    assert!(model.forward_with(&args, Some(&Array::from_slice(&[7i32, 8, 9], &[3]))).is_err(), "one duration per request");
+    assert!(
+        model
+            .forward_with(&args, Some(&Array::from_slice(&[7i32, 8, 9], &[3])))
+            .is_err(),
+        "one duration per request"
+    );
     let mut inconsistent = good.clone();
     let first = model.input_names()[0];
     inconsistent.get_mut(first).unwrap().shape[0] = 3;
-    assert!(model.prepare(&inconsistent).is_err(), "shape and data disagree");
+    assert!(
+        model.prepare(&inconsistent).is_err(),
+        "shape and data disagree"
+    );
     let mut missing = good.clone();
     missing.remove(first);
     assert!(model.prepare(&missing).is_err());

@@ -29,28 +29,53 @@ pub struct Linear {
 
 impl Linear {
     pub fn new(weight: Array, bias: Array) -> Self {
-        Linear { weight, bias, quantized: None }
+        Linear {
+            weight,
+            bias,
+            quantized: None,
+        }
     }
     pub fn load(w: &mut Weights, p: &str) -> R<Self> {
-        Ok(Linear::new(w.get(&format!("{p}.weight"))?, w.get(&format!("{p}.bias"))?))
+        Ok(Linear::new(
+            w.get(&format!("{p}.weight"))?,
+            w.get(&format!("{p}.bias"))?,
+        ))
     }
     pub fn forward(&self, x: &Array) -> R<Array> {
         match &self.quantized {
             None => linear(x, &self.weight, &self.bias),
             Some(q) => {
-                let options = QuantizedMatmulOptions { transpose: true, group_size: Some(q.group_size), bits: Some(q.bits), ..Default::default() };
-                let y = quantized_matmul(x, &q.weight, &q.scales, &q.biases, options).map_err(|e| Exception::custom(format!("{e:?}")))?;
+                let options = QuantizedMatmulOptions {
+                    transpose: true,
+                    group_size: Some(q.group_size),
+                    bits: Some(q.bits),
+                    ..Default::default()
+                };
+                let y = quantized_matmul(x, &q.weight, &q.scales, &q.biases, options)
+                    .map_err(|e| Exception::custom(format!("{e:?}")))?;
                 ops::add(y, &self.bias)
             }
         }
     }
     /// Affine quantization like `mlx.nn.quantize` (the bias stays in the compute dtype).
     pub fn quantize(&mut self, group_size: i32, bits: i32) -> R<()> {
-        let options = QuantizeOptions { group_size: Some(group_size), bits: Some(bits), ..Default::default() };
-        let (weight, scales, biases) = quantize(&self.weight, options).map_err(|e| Exception::custom(format!("{e:?}")))?;
-        let biases = biases.ok_or_else(|| Exception::custom("affine quantization returned no biases"))?;
+        let options = QuantizeOptions {
+            group_size: Some(group_size),
+            bits: Some(bits),
+            ..Default::default()
+        };
+        let (weight, scales, biases) =
+            quantize(&self.weight, options).map_err(|e| Exception::custom(format!("{e:?}")))?;
+        let biases =
+            biases.ok_or_else(|| Exception::custom("affine quantization returned no biases"))?;
         self.weight = ops::zeros::<f32>(&[0])?;
-        self.quantized = Some(Quantized { weight, scales, biases, group_size, bits });
+        self.quantized = Some(Quantized {
+            weight,
+            scales,
+            biases,
+            group_size,
+            bits,
+        });
         Ok(())
     }
     /// Parameters, for evaluating them once (`mx.eval(model.parameters())`).
@@ -66,7 +91,10 @@ impl Linear {
 /// (the checkpoints also store it).
 pub fn sincos_position_encoding(seq_length: i32, dim: i32) -> R<Array> {
     let position = ops::arange::<_, f32>(0, seq_length, 1)?.reshape(&[seq_length, 1])?;
-    let div = ops::exp(&ops::multiply(ops::arange::<_, f32>(0, dim, 2)?, f(-(10000f64.ln() / dim as f64) as f32))?)?;
+    let div = ops::exp(&ops::multiply(
+        ops::arange::<_, f32>(0, dim, 2)?,
+        f(-(10000f64.ln() / dim as f64) as f32),
+    )?)?;
     let angle = ops::multiply(&position, &div)?; // (seq, dim/2)
     let pe = ops::stack(&[ops::sin(&angle)?, ops::cos(&angle)?], -1)?; // interleave sin/cos
     pe.reshape(&[seq_length, dim])?.as_dtype(Dtype::Float32)
@@ -79,7 +107,9 @@ pub struct Embedding {
 
 impl Embedding {
     pub fn load(w: &mut Weights, p: &str) -> R<Self> {
-        Ok(Embedding { weight: w.get(&format!("{p}.weight"))? })
+        Ok(Embedding {
+            weight: w.get(&format!("{p}.weight"))?,
+        })
     }
     pub fn forward(&self, ids: &Array) -> R<Array> {
         self.weight.take_axis(ids, 0)
@@ -93,7 +123,10 @@ pub struct LayerNorm {
 
 impl LayerNorm {
     fn load(w: &mut Weights, p: &str) -> R<Self> {
-        Ok(LayerNorm { weight: w.get(&format!("{p}.weight"))?, bias: w.get(&format!("{p}.bias"))? })
+        Ok(LayerNorm {
+            weight: w.get(&format!("{p}.weight"))?,
+            bias: w.get(&format!("{p}.bias"))?,
+        })
     }
     fn forward(&self, x: &Array) -> R<Array> {
         fast::layer_norm(x, &self.weight, &self.bias, 1e-5)
@@ -110,13 +143,26 @@ pub struct Conv1d {
 impl Conv1d {
     /// `weight` channels-last `(out, k, in)`.
     pub fn new(weight: Array, bias: Array, padding: i32, dilation: i32) -> Self {
-        Conv1d { weight, bias, padding, dilation }
+        Conv1d {
+            weight,
+            bias,
+            padding,
+            dilation,
+        }
     }
     pub fn load(w: &mut Weights, p: &str, padding: i32, dilation: i32) -> R<Self> {
-        Ok(Conv1d { weight: w.get(&format!("{p}.weight"))?, bias: w.get(&format!("{p}.bias"))?, padding, dilation })
+        Ok(Conv1d {
+            weight: w.get(&format!("{p}.weight"))?,
+            bias: w.get(&format!("{p}.bias"))?,
+            padding,
+            dilation,
+        })
     }
     pub fn forward(&self, x: &Array) -> R<Array> {
-        ops::add(ops::conv1d(x, &self.weight, 1, self.padding, self.dilation, 1)?, &self.bias)
+        ops::add(
+            ops::conv1d(x, &self.weight, 1, self.padding, self.dilation, 1)?,
+            &self.bias,
+        )
     }
 }
 
@@ -128,8 +174,13 @@ pub struct FcBlock {
 
 impl FcBlock {
     pub fn load(w: &mut Weights, p: &str, num_layers: usize) -> R<Self> {
-        let layers = (0..num_layers).map(|i| Linear::load(w, &format!("{p}.fc_layers.{i}"))).collect::<R<_>>()?;
-        Ok(FcBlock { layers, projection: Linear::load(w, &format!("{p}.forward_projection"))? })
+        let layers = (0..num_layers)
+            .map(|i| Linear::load(w, &format!("{p}.fc_layers.{i}")))
+            .collect::<R<_>>()?;
+        Ok(FcBlock {
+            layers,
+            projection: Linear::load(w, &format!("{p}.forward_projection"))?,
+        })
     }
     pub fn forward(&self, x: &Array) -> R<Array> {
         let mut x = x.clone();
@@ -147,7 +198,9 @@ pub struct PositionEmbedding {
 
 impl PositionEmbedding {
     pub fn load(w: &mut Weights, p: &str) -> R<Self> {
-        Ok(PositionEmbedding { embed: w.get(&format!("{p}.embed"))? })
+        Ok(PositionEmbedding {
+            embed: w.get(&format!("{p}.embed"))?,
+        })
     }
     pub fn table(&self, length: i32) -> R<Array> {
         index(&slice(&self.embed, 0, 0, length)?, 1, 0)
@@ -157,7 +210,11 @@ impl PositionEmbedding {
 /// Whether MLX 0.32's fused SDPA kernels handle this head dim and query length (otherwise
 /// `fast::scaled_dot_product_attention` falls back to composite ops).
 fn fused_sdpa(head_dim: i32, query_len: i32) -> bool {
-    if query_len > 8 { [64, 72, 80, 96, 128, 192, 256].contains(&head_dim) } else { [64, 96, 128, 192, 256].contains(&head_dim) }
+    if query_len > 8 {
+        [64, 72, 80, 96, 128, 192, 256].contains(&head_dim)
+    } else {
+        [64, 96, 128, 192, 256].contains(&head_dim)
+    }
 }
 
 /// Most negative finite value of `dtype` (MLX's mask fill, `finfo(dtype).min`).
@@ -188,16 +245,26 @@ impl MultiheadAttention {
         let in_proj = Linear::load(w, &format!("{p}.in_proj"))?;
         let head_dim = in_proj.weight.dim(1) / num_heads;
         let scale = (1.0 / (head_dim as f64).sqrt()) as f32; // Python: math.sqrt in float64
-        let scale_vec = ops::full::<f32>(&[head_dim], &Array::from_f32(scale))?.as_dtype(w.dtype)?;
+        let scale_vec =
+            ops::full::<f32>(&[head_dim], &Array::from_f32(scale))?.as_dtype(w.dtype)?;
         scale_vec.eval()?;
-        Ok(MultiheadAttention { in_proj, out_proj: Linear::load(w, &format!("{p}.out_proj"))?, num_heads, scale, scale_vec })
+        Ok(MultiheadAttention {
+            in_proj,
+            out_proj: Linear::load(w, &format!("{p}.out_proj"))?,
+            num_heads,
+            scale,
+            scale_vec,
+        })
     }
 
     fn forward(&self, x: &Array, mask: Option<&Array>) -> R<Array> {
         let (b, l, d) = (x.dim(0), x.dim(1), x.dim(2));
         let hd = d / self.num_heads;
         let qkv = self.in_proj.forward(x)?.split_equal(3, -1)?;
-        let heads = |t: &Array| t.reshape(&[b, l, self.num_heads, hd])?.transpose_axes(&[0, 2, 1, 3]);
+        let heads = |t: &Array| {
+            t.reshape(&[b, l, self.num_heads, hd])?
+                .transpose_axes(&[0, 2, 1, 3])
+        };
         let (q, k, v) = (heads(&qkv[0])?, heads(&qkv[1])?, heads(&qkv[2])?);
         let out = if fused_sdpa(hd, l) {
             match mask {
@@ -212,7 +279,8 @@ impl MultiheadAttention {
             }
             ops::matmul(&ops::softmax_axis(&scores, -1, true)?, &v)?
         };
-        self.out_proj.forward(&out.transpose_axes(&[0, 2, 1, 3])?.reshape(&[b, l, d])?)
+        self.out_proj
+            .forward(&out.transpose_axes(&[0, 2, 1, 3])?.reshape(&[b, l, d])?)
     }
 }
 
@@ -256,7 +324,12 @@ impl TransformerEncoder {
     /// Quantize the four projections of every layer (`mlx.nn.quantize` on the encoder).
     pub fn quantize(&mut self, group_size: i32, bits: i32) -> R<()> {
         for l in &mut self.layers {
-            for lin in [&mut l.attn.in_proj, &mut l.attn.out_proj, &mut l.linear1, &mut l.linear2] {
+            for lin in [
+                &mut l.attn.in_proj,
+                &mut l.attn.out_proj,
+                &mut l.linear1,
+                &mut l.linear2,
+            ] {
                 lin.quantize(group_size, bits)?;
             }
         }
@@ -270,7 +343,12 @@ impl TransformerEncoder {
                 v.extend(l.attn.out_proj.parameters());
                 v.extend(l.linear1.parameters());
                 v.extend(l.linear2.parameters());
-                v.extend([&l.norm1.weight, &l.norm1.bias, &l.norm2.weight, &l.norm2.bias]);
+                v.extend([
+                    &l.norm1.weight,
+                    &l.norm1.bias,
+                    &l.norm2.weight,
+                    &l.norm2.bias,
+                ]);
                 v
             })
             .collect()
@@ -350,16 +428,23 @@ impl Resnet1d {
 pub struct DoubleCondDecoder {
     down_t: i32,
     width: i32,
-    input_conv: Conv1d,                          // model.0 (+ ReLU model.1)
-    up: Vec<(Resnet1d, Conv1d)>,                 // model.{2+i}.0 / .2 (Upsample2x is .1)
-    post_conv: Conv1d,                           // model.{2+down_t} (+ ReLU)
-    out_conv: Conv1d,                            // model.{4+down_t}
-    external: Vec<Linear>,                       // external_cond_blocks.{2i}
-    target: Vec<Linear>,                         // target_cond_blocks.{2i}
+    input_conv: Conv1d,          // model.0 (+ ReLU model.1)
+    up: Vec<(Resnet1d, Conv1d)>, // model.{2+i}.0 / .2 (Upsample2x is .1)
+    post_conv: Conv1d,           // model.{2+down_t} (+ ReLU)
+    out_conv: Conv1d,            // model.{4+down_t}
+    external: Vec<Linear>,       // external_cond_blocks.{2i}
+    target: Vec<Linear>,         // target_cond_blocks.{2i}
 }
 
 impl DoubleCondDecoder {
-    pub fn load(w: &mut Weights, p: &str, down_t: i32, width: i32, depth: usize, rate: i32) -> R<Self> {
+    pub fn load(
+        w: &mut Weights,
+        p: &str,
+        down_t: i32,
+        width: i32,
+        depth: usize,
+        rate: i32,
+    ) -> R<Self> {
         let up = (0..down_t)
             .map(|i| {
                 Ok((
@@ -376,14 +461,25 @@ impl DoubleCondDecoder {
             up,
             post_conv: Conv1d::load(w, &format!("{p}.model.{}", 2 + down_t), 1, 1)?,
             out_conv: Conv1d::load(w, &format!("{p}.model.{}", 4 + down_t), 1, 1)?,
-            external: (0..levels).map(|i| Linear::load(w, &format!("{p}.external_cond_blocks.{}", 2 * i))).collect::<R<_>>()?,
-            target: (0..levels).map(|i| Linear::load(w, &format!("{p}.target_cond_blocks.{}", 2 * i))).collect::<R<_>>()?,
+            external: (0..levels)
+                .map(|i| Linear::load(w, &format!("{p}.external_cond_blocks.{}", 2 * i)))
+                .collect::<R<_>>()?,
+            target: (0..levels)
+                .map(|i| Linear::load(w, &format!("{p}.target_cond_blocks.{}", 2 * i)))
+                .collect::<R<_>>()?,
         })
     }
 
     /// x `(B, P, C)`; external/target `(B, P * 2^down_t, D)`; has_target bool `(B, P * 2^down_t)`;
     /// token_mask bool `(B, P)`.
-    pub fn forward(&self, x: &Array, external: &Array, target: &Array, has_target: &Array, token_mask: &Array) -> R<Array> {
+    pub fn forward(
+        &self,
+        x: &Array,
+        external: &Array,
+        target: &Array,
+        has_target: &Array,
+        token_mask: &Array,
+    ) -> R<Array> {
         let batch = x.dim(0);
         let mut mask = unsq(token_mask, -1)?.as_dtype(x.dtype())?;
         let x = apply_mask(x, Some(&mask))?;

@@ -20,7 +20,9 @@ use anyhow::{Context, Result};
 use lexopt::ValueExt;
 use motionbricks_rs::config::{Precision, checkpoint_dir, get_spec};
 use motionbricks_rs::metal::model::MetalModel;
-use motionbricks_rs::metal::transformer::{GemmCall, GemmParams, Plan, PlanKey, QWeight, TILES, Weight};
+use motionbricks_rs::metal::transformer::{
+    GemmCall, GemmParams, Plan, PlanKey, QWeight, TILES, Weight,
+};
 use motionbricks_rs::metal::{Recorder, wait};
 use motionbricks_rs::npy::load_npz;
 use serde_json::json;
@@ -31,7 +33,10 @@ fn launches(m: &MetalModel, batch: usize) -> Result<Vec<(GemmParams, bool)>> {
     let mut rec = Recorder::new(&m.gpu);
     m.encode(&mut rec, &m.dims(batch, false));
     wait(&rec.commit());
-    m.k.log.borrow_mut().take().context("GEMM log was not recorded")
+    m.k.log
+        .borrow_mut()
+        .take()
+        .context("GEMM log was not recorded")
 }
 
 /// `--list`: distinct launches with counts and GFLOP, largest first.
@@ -40,7 +45,17 @@ fn list(log: &[(GemmParams, bool)]) {
     for (p, q8) in log {
         let key = format!(
             "M={:<5} N={:<5} K={:<5} taps={} up={} concat={} mask={} arelu={} act={} q8={} splits={}",
-            p.m, p.n, p.k, p.conv_taps, p.conv_up, p.k1 > 0, p.has_mask, p.a_relu, p.act, q8, p.splits
+            p.m,
+            p.n,
+            p.k,
+            p.conv_taps,
+            p.conv_up,
+            p.k1 > 0,
+            p.has_mask,
+            p.a_relu,
+            p.act,
+            q8,
+            p.splits
         );
         let e = counts.entry(key).or_default();
         e.0 += 1;
@@ -65,15 +80,32 @@ fn main() -> Result<()> {
     }
     let mut positional = positional.into_iter();
     let name = get_spec(&positional.next().unwrap_or("soma".into()))?.name;
-    let prec = positional.next().unwrap_or("float32".into()).parse::<Precision>()?.name();
-    let batches = positional.map(|v| common::parse(&v, "batch size")).collect::<Result<Vec<usize>>>()?;
-    let batches = if batches.is_empty() { vec![1, 2, 4, 8, 16, 32] } else { batches };
+    let prec = positional
+        .next()
+        .unwrap_or("float32".into())
+        .parse::<Precision>()?
+        .name();
+    let batches = positional
+        .map(|v| common::parse(&v, "batch size"))
+        .collect::<Result<Vec<usize>>>()?;
+    let batches = if batches.is_empty() {
+        vec![1, 2, 4, 8, 16, 32]
+    } else {
+        batches
+    };
     let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let mut m = MetalModel::from_checkpoints_with(name, checkpoint_dir(name), 64, prec)?;
-    println!("GPU: {}; GEMM plans: {}", m.gpu.info.summary(), m.k.plan_source);
+    println!(
+        "GPU: {}; GEMM plans: {}",
+        m.gpu.info.summary(),
+        m.k.plan_source
+    );
     if list_only {
         for &batch in &batches {
-            let req = load_npz(here.join("bench/requests").join(format!("{name}_N{batch}.npz")))?;
+            let req = load_npz(
+                here.join("bench/requests")
+                    .join(format!("{name}_N{batch}.npz")),
+            )?;
             m.run(&req)?;
             println!("{name} {prec} N={batch}: GEMM launches of one generation");
             list(&launches(&m, batch)?);
@@ -86,7 +118,10 @@ fn main() -> Result<()> {
     // TUNE_TABLE=path: append the best plan of every launch class (plan-table format).
     let mut table = Vec::new();
     for batch in batches {
-        let req = load_npz(here.join("bench/requests").join(format!("{name}_N{batch}.npz")))?;
+        let req = load_npz(
+            here.join("bench/requests")
+                .join(format!("{name}_N{batch}.npz")),
+        )?;
         m.run(&req)?;
         let log = launches(&m, batch)?;
         // Distinct launches (plan fields cleared) with their counts.
@@ -100,7 +135,10 @@ fn main() -> Result<()> {
         let mut rows = Vec::new();
         for (p, q8, count) in uniq.into_values() {
             let (mm, n, k) = (p.m as usize, p.n as usize, p.k as usize);
-            let wa = k.max(p.lda as usize).max(p.lda2 as usize).max(p.lda3 as usize);
+            let wa = k
+                .max(p.lda as usize)
+                .max(p.lda2 as usize)
+                .max(p.lda3 as usize);
             let a = gpu.upload_t(&vec![0.01f32; mm * wa + 64]);
             let y = gpu.buffer_t(mm * (p.ldy as usize).max(n) + 64);
             let r = gpu.upload_t(&vec![0.0f32; mm * (p.ldr as usize).max(n) + 64]);
@@ -108,7 +146,11 @@ fn main() -> Result<()> {
             let missing = gpu.upload_t(&vec![0.0f32; n + 64]);
             let bias = gpu.upload_t(&vec![0.0f32; n]);
             let w = if q8 {
-                Weight::Q8(QWeight { q: gpu.upload_u32(&vec![0x80808080u32; n * k / 4]), scales: gpu.upload(&vec![0.001f32; n * k / 64]), biases: gpu.upload(&vec![-0.1f32; n * k / 64]) })
+                Weight::Q8(QWeight {
+                    q: gpu.upload_u32(&vec![0x80808080u32; n * k / 4]),
+                    scales: gpu.upload(&vec![0.001f32; n * k / 64]),
+                    biases: gpu.upload(&vec![-0.1f32; n * k / 64]),
+                })
             } else {
                 Weight::Dense(gpu.upload_t(&vec![0.02f32; n * k]))
             };
@@ -145,7 +187,9 @@ fn main() -> Result<()> {
             let mut all: Vec<(f64, Plan)> = Vec::new();
             for t in TILES {
                 for splits in [1, 2, 4, 8] {
-                    if (splits > 1 && k / splits < t.bk * 2) || (splits > 1 && splits * mm * n > m.k.partial.len()) {
+                    if (splits > 1 && k / splits < t.bk * 2)
+                        || (splits > 1 && splits * mm * n > m.k.partial.len())
+                    {
                         continue;
                     }
                     let plan = Plan { tile: t, splits };
@@ -162,13 +206,25 @@ fn main() -> Result<()> {
             all.sort_by(|a, b| a.0.total_cmp(&b.0));
             m.k.force = None;
             let best = *all.first().context("no GEMM plan applies to this launch")?;
-            let plans: Vec<_> = all.iter().map(|(v, pl)| json!([pl.tile.bm, pl.tile.bn, pl.tile.bk, pl.tile.wm, pl.tile.wn, pl.splits, v])).collect();
+            let plans: Vec<_> = all
+                .iter()
+                .map(|(v, pl)| {
+                    json!([
+                        pl.tile.bm, pl.tile.bn, pl.tile.bk, pl.tile.wm, pl.tile.wn, pl.splits, v
+                    ])
+                })
+                .collect();
             dump.push(json!({
                 "batch": batch, "count": count, "m": mm, "n": n, "k": k,
                 "conv": p.conv_taps, "up": p.conv_up, "concat": p.k1 > 0, "q8": q8, "plans": plans,
             }));
             let key = PlanKey::of(&p, q8);
-            table.push(format!("{}  # {:.1} us (heuristic {:.1} us)", key.line(gpu.prec, &best.1), best.0, heuristic));
+            table.push(format!(
+                "{}  # {:.1} us (heuristic {:.1} us)",
+                key.line(gpu.prec, &best.1),
+                best.0,
+                heuristic
+            ));
             let c = count as f64;
             tot_c += current * c;
             tot_h += heuristic * c;
@@ -181,18 +237,31 @@ fn main() -> Result<()> {
         }
         println!(
             "{name} {prec} N={batch}: GEMM total current {:.2} ms, heuristic {:.2} ms, best plans {:.2} ms",
-            tot_c / 1e3, tot_h / 1e3, tot_b / 1e3
+            tot_c / 1e3,
+            tot_h / 1e3,
+            tot_b / 1e3
         );
         rows.sort_by(|a, b| b.0.total_cmp(&a.0));
-        for (_, r) in rows.iter().take(if std::env::var_os("TUNE_ALL").is_some() { usize::MAX } else { 12 }) {
+        for (_, r) in rows.iter().take(if std::env::var_os("TUNE_ALL").is_some() {
+            usize::MAX
+        } else {
+            12
+        }) {
             println!("{r}");
         }
     }
     if let Ok(path) = std::env::var("TUNE_TABLE") {
         use std::io::Write;
-        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
         let g = &m.gpu.info;
-        writeln!(f, "# {name} {prec}, measured on {} ({}, {} GPU cores)", g.name, g.architecture, g.cores)?;
+        writeln!(
+            f,
+            "# {name} {prec}, measured on {} ({}, {} GPU cores)",
+            g.name, g.architecture, g.cores
+        )?;
         for l in &table {
             writeln!(f, "{l}")?;
         }

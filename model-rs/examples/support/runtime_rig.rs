@@ -24,7 +24,10 @@ pub fn root() -> PathBuf {
 
 /// The clip of one rig: local joint transforms (SOMA) or joint coordinates (G1).
 pub enum Clip {
-    Soma { clip: AnimationBuffer, skeleton: Arc<Skeleton> },
+    Soma {
+        clip: AnimationBuffer,
+        skeleton: Arc<Skeleton>,
+    },
     G1(DofAnimationBuffer),
 }
 
@@ -36,9 +39,14 @@ pub fn load_clip(rig: ModelRig, name: &str) -> Result<Clip> {
             let path = dir.join(format!("{name}.bvh"));
             // The BVH skeleton without its identity Root joint: Hips first, as the engine needs.
             let skeleton = Arc::new(load_skeleton_from_bvh(&path, true, true)?);
-            Clip::Soma { clip: load_bvh(&path, Some(skeleton.clone()), true)?, skeleton }
+            Clip::Soma {
+                clip: load_bvh(&path, Some(skeleton.clone()), true)?,
+                skeleton,
+            }
         }
-        ModelRig::UnitreeG1 => Clip::G1(load_csv(dir.join(format!("{name}.csv")), CSV_SAMPLE_RATE)?),
+        ModelRig::UnitreeG1 => {
+            Clip::G1(load_csv(dir.join(format!("{name}.csv")), CSV_SAMPLE_RATE)?)
+        }
     })
 }
 
@@ -48,12 +56,24 @@ pub fn load_model(rig: ModelRig, precision: &str) -> Result<MetalModel> {
 }
 
 /// Four SOMA clip poses at 30 Hz from `start`, roots moved by `offset * model_to_runtime`.
-pub fn soma_window(clip: &AnimationBuffer, start: f32, offset: Transform) -> Result<Vec<Vec<Transform>>> {
+pub fn soma_window(
+    clip: &AnimationBuffer,
+    start: f32,
+    offset: Transform,
+) -> Result<Vec<Vec<Transform>>> {
     let o = offset * model_to_runtime(ModelRig::Soma);
-    (0..MODEL_POSES_PER_TOKEN).map(|i| clip.sample(start + i as f32 / MODEL_SAMPLE_RATE, o)).collect()
+    (0..MODEL_POSES_PER_TOKEN)
+        .map(|i| clip.sample(start + i as f32 / MODEL_SAMPLE_RATE, o))
+        .collect()
 }
 
 /// Four G1 clip poses at 30 Hz from `start`, roots moved by `offset` (G1 model space is world space).
-pub fn dof_window(clip: &DofAnimationBuffer, start: f32, offset: Transform) -> Result<Vec<Vec<f32>>> {
-    (0..MODEL_POSES_PER_TOKEN).map(|i| clip.sample(start + i as f32 / MODEL_SAMPLE_RATE, offset)).collect()
+pub fn dof_window(
+    clip: &DofAnimationBuffer,
+    start: f32,
+    offset: Transform,
+) -> Result<Vec<Vec<f32>>> {
+    (0..MODEL_POSES_PER_TOKEN)
+        .map(|i| clip.sample(start + i as f32 / MODEL_SAMPLE_RATE, offset))
+        .collect()
 }

@@ -90,10 +90,22 @@ const fn root(n_layers_shared: usize, n_layers_root_token: usize) -> RootSpec {
     }
 }
 
-const POSE: PoseSpec = PoseSpec { n_embd: 1024, n_head: 16, n_layers: 16, pose_feat_width: 640 };
+const POSE: PoseSpec = PoseSpec {
+    n_embd: 1024,
+    n_head: 16,
+    n_layers: 16,
+    pose_feat_width: 640,
+};
 
 const fn vq(num_heads: i32, codes_per_head: i32, code_dim: i32) -> VqSpec {
-    VqSpec { num_heads, codes_per_head, code_dim, width: 512, depth: 4, dilation_growth_rate: 3 }
+    VqSpec {
+        num_heads,
+        codes_per_head,
+        code_dim,
+        width: 512,
+        depth: 4,
+        dilation_growth_rate: 3,
+    }
 }
 
 pub fn g1() -> ModelSpec {
@@ -106,9 +118,21 @@ pub fn g1() -> ModelSpec {
         vq: vq(8, 10, 256),
         final_root_mode: FinalRootMode::FromPoseModule,
         checkpoint_files: [
-            ("pose", "out/motionbricks_pose/version_1/checkpoints/model-step=2000000.safetensors", "backbone_net."),
-            ("root", "out/motionbricks_root/version_1/checkpoints/model-step=2000000.safetensors", "backbone_net."),
-            ("vqvae", "out/motionbricks_vqvae/version_1/checkpoints/model-step=2000000.safetensors", "pose_net."),
+            (
+                "pose",
+                "out/motionbricks_pose/version_1/checkpoints/model-step=2000000.safetensors",
+                "backbone_net.",
+            ),
+            (
+                "root",
+                "out/motionbricks_root/version_1/checkpoints/model-step=2000000.safetensors",
+                "backbone_net.",
+            ),
+            (
+                "vqvae",
+                "out/motionbricks_vqvae/version_1/checkpoints/model-step=2000000.safetensors",
+                "pose_net.",
+            ),
         ],
         stats_files: (
             "out/motionbricks_pose/version_1/stats/motion/mean.npy",
@@ -161,17 +185,31 @@ pub fn get_spec(name: &str) -> anyhow::Result<ModelSpec> {
 // ---- ONNX interface (shared by the mlx-rs port, the Metal runtime and the Runtime API) ----
 
 pub const G1_INPUTS: [&str; 6] = [
-    "context_qpos", "target_qpos", "has_global_root_values", "has_local_root_values", "has_local_poses",
+    "context_qpos",
+    "target_qpos",
+    "has_global_root_values",
+    "has_local_root_values",
+    "has_local_poses",
     "allowed_pred_num_tokens",
 ];
 pub const G1_OUTPUTS: [&str; 3] = ["pred_qpos", "pred_num_tokens", "pred_foot_contacts"];
 pub const SOMA_INPUTS: [&str; 7] = [
-    "global_root_values", "has_global_root_values", "local_root_values", "has_local_root_values", "local_poses",
-    "has_local_poses", "allowed_pred_num_tokens",
+    "global_root_values",
+    "has_global_root_values",
+    "local_root_values",
+    "has_local_root_values",
+    "local_poses",
+    "has_local_poses",
+    "allowed_pred_num_tokens",
 ];
 pub const SOMA_OUTPUTS: [&str; 2] = ["pred_global_motions", "pred_num_tokens"];
 /// Inputs that are masks: converted with `!= 0` (in their own dtype), like the Python port.
-pub const MASK_INPUTS: [&str; 4] = ["has_global_root_values", "has_local_root_values", "has_local_poses", "allowed_pred_num_tokens"];
+pub const MASK_INPUTS: [&str; 4] = [
+    "has_global_root_values",
+    "has_local_root_values",
+    "has_local_poses",
+    "allowed_pred_num_tokens",
+];
 
 pub fn is_mask_input(name: &str) -> bool {
     MASK_INPUTS.contains(&name)
@@ -227,10 +265,15 @@ impl ModelSpec {
 
 /// `checkpoints/MotionBricks` of this repository, or `$MOTIONBRICKS_CHECKPOINTS`.
 pub fn checkpoints_root() -> PathBuf {
-    std::env::var_os("MOTIONBRICKS_CHECKPOINTS").map(PathBuf::from).unwrap_or_else(|| {
-        let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-        crate_dir.parent().unwrap_or(crate_dir).join("checkpoints/MotionBricks")
-    })
+    std::env::var_os("MOTIONBRICKS_CHECKPOINTS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+            crate_dir
+                .parent()
+                .unwrap_or(crate_dir)
+                .join("checkpoints/MotionBricks")
+        })
 }
 
 /// The Hugging Face checkpoint folder of model `name` under [`checkpoints_root`]. An unknown
@@ -254,7 +297,12 @@ pub enum Precision {
 }
 
 impl Precision {
-    pub const ALL: [Precision; 4] = [Precision::Float32, Precision::Float16, Precision::BFloat16, Precision::Int8];
+    pub const ALL: [Precision; 4] = [
+        Precision::Float32,
+        Precision::Float16,
+        Precision::BFloat16,
+        Precision::Int8,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -294,7 +342,9 @@ impl FromStr for Precision {
             "float16" | "fp16" => Precision::Float16,
             "bfloat16" | "bf16" => Precision::BFloat16,
             "int8" => Precision::Int8,
-            other => anyhow::bail!("unknown precision {other:?}; choose float32, float16, bfloat16 or int8"),
+            other => anyhow::bail!(
+                "unknown precision {other:?}; choose float32, float16, bfloat16 or int8"
+            ),
         })
     }
 }
@@ -342,12 +392,37 @@ mod tests {
     #[test]
     fn contract_per_model() {
         let (g1, soma) = (get_spec("g1").unwrap(), get_spec("soma").unwrap());
-        assert_eq!((g1.name, g1.hf_folder(), g1.input_names().len(), g1.output_names().len()), ("unitree_g1", "g1", 6, 3));
-        assert_eq!((soma.name, soma.hf_folder(), soma.input_names().len(), soma.output_names().len()), ("soma", "soma", 7, 2));
+        assert_eq!(
+            (
+                g1.name,
+                g1.hf_folder(),
+                g1.input_names().len(),
+                g1.output_names().len()
+            ),
+            ("unitree_g1", "g1", 6, 3)
+        );
+        assert_eq!(
+            (
+                soma.name,
+                soma.hf_folder(),
+                soma.input_names().len(),
+                soma.output_names().len()
+            ),
+            ("soma", "soma", 7, 2)
+        );
         assert_eq!(soma.local_poses_dim(), 267);
         assert!(g1.rig_asset().starts_with(b"PK") && soma.rig_asset().starts_with(b"PK"));
-        assert!(MASK_INPUTS.iter().all(|m| g1.input_names().contains(m) && soma.input_names().contains(m)));
-        assert!(checkpoint_dir("g1").ends_with("g1") && checkpoint_dir("unitree_g1").ends_with("g1"));
-        assert!(checkpoint_dir("typo").ends_with("typo"), "unknown names must not map to a real model");
+        assert!(
+            MASK_INPUTS
+                .iter()
+                .all(|m| g1.input_names().contains(m) && soma.input_names().contains(m))
+        );
+        assert!(
+            checkpoint_dir("g1").ends_with("g1") && checkpoint_dir("unitree_g1").ends_with("g1")
+        );
+        assert!(
+            checkpoint_dir("typo").ends_with("typo"),
+            "unknown names must not map to a real model"
+        );
     }
 }
