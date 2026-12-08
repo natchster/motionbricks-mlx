@@ -239,7 +239,9 @@ batch sizes too.
     re-anchoring.
 - **Constant folding:** in the release configuration (one MaskGIT step, every input token
   masked), the pose network's token-embedding MLP has a constant input. Its output is computed
-  once at load time, rounded through `T` like the network would.
+  once at load time, rounded through `T` like the network would. Skipping the duration-logit
+  projection for host-forced durations was correct but had no measurable benefit (<0.3%), so
+  the simpler shared path is retained.
 
 GPU time per stage (ms, `metal-stages`):
 
